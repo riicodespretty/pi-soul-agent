@@ -48,8 +48,6 @@ export interface SoulSession {
   startPrompt(history: SessionHistory): SoulEffect<{ head?: string; message?: HiddenMessage }>;
   /** Counts the turn. Returns the message for the next call of the run. */
   endTurn(turn: Turn, history: SessionHistory): Effect.Effect<HiddenMessage | undefined>;
-  /** Marks the end of a run. From here on, the history has every message that the model reads. */
-  endRun(): void;
   /** Restarts the heartbeats. Returns the message for the call that OMP is about to repeat. */
   compact(history: SessionHistory): Effect.Effect<HiddenMessage | undefined>;
   /** Begins a new conversation with the same soul. */
@@ -59,10 +57,10 @@ export interface SoulSession {
 }
 
 interface Conversation {
-  /** The soul text in the system prompt. Unset until the first prompt pins it or a turn ends. */
-  head?: {
+  /** The soul text in the system prompt, if there is one. */
+  head: {
     readonly prompt?: string;
-    /** After a compaction. The next prompt then takes the current soul, unless a turn ends first. */
+    /** Whether the next prompt pins the current soul instead, unless a turn ends first. */
     isFree: boolean;
   };
   /** The turns since the activation turn or the last compaction. */
@@ -78,6 +76,13 @@ interface Conversation {
 // NOTE: the next turn is the activation turn, which counts 0.
 const NEW_SCHEDULE = { turns: -1, beat: "none" } as const;
 const COMPACTED_SCHEDULE = { turns: 0, beat: "none" } as const;
+
+/** A conversation without a turn. Until its first prompt, OMP can still have the old `head`. */
+const newConversation = (head?: Conversation["head"]): Conversation => ({
+  ...NEW_SCHEDULE,
+  head: { ...head, isFree: true },
+  awaitsAnswer: false,
+});
 
 const FULL_RAMP: readonly number[] = [6, 18, 36];
 
@@ -144,7 +149,7 @@ function isLastRead(
     const { details, shakeRewriteAt } = entry;
     return !shakeRewriteAt && isSoulDetails(details) && details.prompt === prompt;
   }
-  return head?.prompt === prompt;
+  return head.prompt === prompt;
 }
 
 /** The message that tells the model about a changed soul, if it last read another one. */
@@ -196,7 +201,7 @@ export function makeSoulSession(): SoulSession {
 
   /** Gives the soul. Unset until somebody needs it, and again after a failed read. */
   let soulRead: SoulRead | undefined;
-  let conversation: Conversation = { ...NEW_SCHEDULE, awaitsAnswer: false };
+  let conversation = newConversation();
 
   const current: SoulSession["current"] = Effect.suspend(() => {
     if (soulRead) return Deferred.await(soulRead);
@@ -262,9 +267,7 @@ export function makeSoulSession(): SoulSession {
       const target = conversation;
       return Effect.map(current, (soul) => {
         target.awaitsAnswer = true;
-        if (!target.head || target.head.isFree) {
-          target.head = { prompt: soul?.prompt, isFree: false };
-        }
+        if (target.head.isFree) target.head = { prompt: soul?.prompt, isFree: false };
         return {
           head: target.head.prompt,
           message: changeMessage(target, soul, history) ?? takeBeat(target, soul, "offered"),
@@ -277,7 +280,7 @@ export function makeSoulSession(): SoulSession {
         const target = conversation;
         const turns = ++target.turns;
         target.queued = undefined;
-        const head = target.head?.prompt;
+        const head = target.head.prompt;
         const hasHead = head && systemPrompt.some((block) => block.includes(head));
         target.head = { prompt: hasHead ? head : undefined, isFree: false };
         if (isAnswer) target.awaitsAnswer = false;
@@ -292,14 +295,10 @@ export function makeSoulSession(): SoulSession {
         });
       }),
 
-    endRun() {
-      conversation.queued = undefined;
-    },
-
     compact: (history) =>
       Effect.suspend(() => {
         const target = conversation;
-        if (target.head) target.head.isFree = true;
+        target.head.isFree = true;
         Object.assign(target, COMPACTED_SCHEDULE);
         return withKnownSoul((soul) => {
           if (!target.awaitsAnswer) return undefined;
@@ -312,12 +311,12 @@ export function makeSoulSession(): SoulSession {
       }),
 
     clear() {
-      conversation = { ...NEW_SCHEDULE, awaitsAnswer: false };
+      conversation = newConversation(conversation.head);
     },
 
     startConversation() {
       soulRead = undefined;
-      conversation = { ...NEW_SCHEDULE, awaitsAnswer: false };
+      conversation = newConversation(conversation.head);
     },
   };
 }

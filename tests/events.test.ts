@@ -342,18 +342,6 @@ describe("turn_end", () => {
     expect(host.sent).toEqual([{ message: coderMessage, options: { deliverAs: "aside" } }]);
   });
 
-  it("sends a changed soul again when the run ended before OMP took the message", async () => {
-    const { host } = startHost({ ...zenIsSaved, ...coder });
-    await host.prompt();
-    await host.run("soul", "coder");
-    await host.emit("turn_end", toolTurn);
-    expect(host.branch.entries.pop()).toMatchObject(coderMessage);
-
-    await host.emit("agent_end");
-
-    expect(await host.prompt()).toMatchObject({ message: coderMessage });
-  });
-
   it.each<{ end: string; toolResults: typeof toolTurn.toolResults; stopReason?: string }>([
     { end: "without a tool call", toolResults: [] },
     { end: "with a successful yield", toolResults: [{ toolName: "yield", isError: false }] },
@@ -388,15 +376,22 @@ describe("turn_end", () => {
     },
   );
 
-  it.each([{ toolName: "yield" }, { toolName: "bash" }])(
-    "holds the heartbeat back after a failed $toolName, because OMP may have stopped the run",
-    async ({ toolName }) => {
+  it.each([
+    { tool: "failed yield", result: { toolName: "yield", isError: true } },
+    { tool: "failed bash", result: { toolName: "bash", isError: true } },
+    {
+      tool: "bash that goes on in the background",
+      result: { toolName: "bash", isError: false, details: { async: { state: "running" } } },
+    },
+  ])(
+    "holds the heartbeat back after a $tool, because OMP may have stopped the run",
+    async ({ result }) => {
       const { host } = startHost(zenBeatsEveryTurn);
       await host.prompt();
       await host.emit("turn_end", toolTurn);
       const read = { toolName: "read", isError: false };
 
-      await host.emit("turn_end", turnWith([read, { toolName, isError: true }], "toolUse"));
+      await host.emit("turn_end", turnWith([read, result], "toolUse"));
       expect(host.sent).toEqual([]);
 
       await host.emit("turn_end", toolTurn);

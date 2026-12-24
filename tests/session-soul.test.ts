@@ -87,10 +87,6 @@ class TestSession {
     return nameOf(await this.#runtime.runPromise(this.#session.endTurn(turn, this.branch)));
   }
 
-  endRun() {
-    this.#session.endRun();
-  }
-
   lastTurn() {
     return this.#endTurn({ isAnswer: true, runGoesOn: false });
   }
@@ -338,6 +334,23 @@ describe("the head of a conversation", () => {
     expect(await session.prompt()).toEqual({ head: "b" });
   });
 
+  it.each<{ event: string; act: (session: TestSession) => unknown }>([
+    { event: "/clear", act: (session) => session.clear() },
+    { event: "a new session", act: (session) => session.openNew() },
+  ])("stays when OMP starts a run with it after $event", async ({ act }) => {
+    const { session } = await startWithA();
+    await session.lastTurn();
+
+    await act(session);
+    await session.lastTurn();
+    expect(await session.prompt()).toEqual({ head: "a" });
+
+    await session.activate("b");
+    await act(session);
+    await session.lastTurn();
+    expect(await session.prompt()).toEqual({ head: "a", message: "soul b" });
+  });
+
   it("stays empty after a run without it, and the soul comes as a message", async () => {
     const { session } = await startWithA();
     await session.lastTurn();
@@ -439,16 +452,6 @@ describe("a changed soul", () => {
     session.branch.add({ type: "custom", customType: "other" });
 
     expect(await session.prompt()).toEqual({ head: "a" });
-  });
-
-  it("goes with the next prompt when the run has ended before OMP took it", async () => {
-    const { session } = await startWithA();
-    await session.activate("b");
-    expect(await session.queueingTurn()).toBe("soul b");
-
-    session.endRun();
-
-    expect(await session.prompt()).toEqual({ head: "a", message: "soul b" });
   });
 
   it("waits for the next prompt when the run is over", async () => {

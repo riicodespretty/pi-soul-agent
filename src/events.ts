@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { Effect, Schema as S } from "effect";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { NO_SOULS_FOUND, notifyFailure, scanSouls, type KnownSouls } from "./commands";
 import type { AppRuntime } from "./runtime";
@@ -76,11 +76,13 @@ export function registerBeforeAgentStartHandler(
   });
 }
 
+const isInBackground = S.is(S.Struct({ async: S.Struct({ state: S.Literal("running") }) }));
+
 /**
- * Register the handlers for the end of a turn and of a run.
- * The first one counts the turn, and sends a changed soul or a heartbeat before the next call.
+ * Register the `turn_end` event handler.
+ * Counts the turn, and sends a changed soul or a heartbeat before the next call of the run.
  */
-export function registerTurnHandlers(
+export function registerTurnEndHandler(
   pi: ExtensionAPI,
   runtime: AppRuntime,
   session: SoulSession,
@@ -90,7 +92,10 @@ export function registerTurnHandlers(
     const runGoesOn =
       isAnswer &&
       toolResults.length > 0 &&
-      toolResults.every(({ toolName, isError }) => !isError && toolName !== "yield");
+      toolResults.every(
+        ({ toolName, isError, details }) =>
+          !isError && !isInBackground(details) && toolName !== "yield",
+      );
     const turn = { isAnswer, runGoesOn, systemPrompt: ctx.getSystemPrompt() };
 
     return runtime.runPromise(
@@ -100,6 +105,4 @@ export function registerTurnHandlers(
       }),
     );
   });
-
-  pi.on("agent_end", () => session.endRun());
 }

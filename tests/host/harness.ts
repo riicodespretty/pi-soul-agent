@@ -342,6 +342,44 @@ async function commandsDuringTool(host: Host, ...commands: string[]) {
 }
 
 /**
+ * Queues a message of the user while a tool runs, and then sends it at once, as an empty Enter in
+ * the editor does. OMP stops the run for it. Returns the calls until the tool ends.
+ */
+async function sendAtOnceDuringTool(host: Host, command?: string) {
+  await host.prompt("one");
+  const gate = gatedTool();
+  host.plan(gate.step);
+  const run = await host.during(async () => {
+    const toolStart = host.nextTool();
+    const stopped = host.session.prompt("two");
+    await toolStart;
+    if (command) await host.session.prompt(command);
+    await host.session.prompt("also", { streamingBehavior: "followUp" });
+    await host.session.abort({
+      reason: USER_INTERRUPT_LABEL,
+      deliverQueuedMessages: true,
+      detachTools: true,
+    });
+    await stopped;
+  });
+  await host.during(async () => {
+    const { length } = host.calls;
+    gate.open();
+    while (host.calls.length === length) await sleep(20);
+  });
+  return run;
+}
+
+/** Lets OMP start a run itself, as it does when a job in the background has finished. */
+const wake = (host: Host) =>
+  host.during(() =>
+    host.session.sendCustomMessage(
+      { customType: "job", content: "The job is done.", display: false, attribution: "agent" },
+      { triggerTurn: true },
+    ),
+  );
+
+/**
  * Does what `/fork` does while a tool runs, after `command` if there is one. This starts no call,
  * and the first call of the fork is `expected`.
  */
@@ -461,19 +499,12 @@ const scenarios = {
     open,
   ) => {
     const host = await open({ soul: "a" });
-    const wake = () =>
-      host.during(() =>
-        host.session.sendCustomMessage(
-          { customType: "job", content: "The job is done.", display: false, attribution: "agent" },
-          { triggerTurn: true },
-        ),
-      );
     await host.prompt("one");
     await host.prompt("two");
-    const woken = await wake();
+    const woken = await wake(host);
     await host.session.compact();
     host.plan(READ, READ);
-    const compacted = await wake();
+    const compacted = await wake(host);
     const next = await host.prompt("three");
     assert.deepEqual(
       { woken, compacted, next },
@@ -750,6 +781,31 @@ const scenarios = {
       await running;
     });
     assert.deepEqual({ run }, { run: ["A", "A>B", "A>B"] });
+  },
+
+  "a queued message that the user sends at once brings soul b or a beat, and no more calls": async (
+    open,
+  ) => {
+    const plain = await sendAtOnceDuringTool(await open({ soul: "a", heartbeatMode: "off" }));
+    const soulB = await sendAtOnceDuringTool(await open({ soul: "a" }), "/soul soul-b");
+    const beat = await sendAtOnceDuringTool(await open({ soul: "a", heartbeatMode: 1 }));
+    assert.deepEqual(
+      { plain, soulB, beat },
+      { plain: ["A", "A"], soulB: ["A", "A>B"], beat: ["A", "A+hbA"] },
+    );
+  },
+
+  "a run that OMP starts itself after /clear, still with the old block, gets the change": async (
+    open,
+  ) => {
+    const host = await open({ soul: "a" });
+    await sendAtOnceDuringTool(host);
+    await host.session.prompt("/soul --clear");
+    await host.session.resetSessionContext();
+    host.plan(READ, READ);
+    const woken = await wake(host);
+    const next = await host.prompt("three");
+    assert.deepEqual({ woken, next }, { woken: ["A", "A>clear", "A>clear"], next: ["A>clear"] });
   },
 
   "/soul and a message of the user during each tool of a long run send each soul once": async (
