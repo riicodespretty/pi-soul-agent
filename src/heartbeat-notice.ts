@@ -1,4 +1,16 @@
-export function renderHeartbeatNotice(content: string): string {
-  const trimmed = content.trim();
-  return `<system-notice>\nSoul heartbeat grounding — active soul's HEARTBEAT.md:\n\n${trimmed}\n</system-notice>`;
+/** A message that the model reads and the user does not see. */
+export interface HiddenMessage {
+  readonly customType: string;
+  readonly content: string;
+  readonly display: false;
+  readonly details?: unknown;
+}
+
+/** The hidden message with the heartbeat text of the active soul. */
+export function heartbeatMessage(heartbeatContent: string): HiddenMessage {
+  return {
+    customType: "soul-heartbeat-reminder",
+    content: `<system-notice>\nSoul heartbeat grounding — active soul's HEARTBEAT.md:\n\n${heartbeatContent.trim()}\n</system-notice>`,
+    display: false,
+  };
 }

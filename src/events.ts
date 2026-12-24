@@ -1,201 +1,105 @@
-import { Effect, Option } from "effect";
+import { Effect } from "effect";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
-import { NO_SOULS_FOUND, scanSouls, type KnownSouls } from "./commands";
+import { NO_SOULS_FOUND, notifyFailure, scanSouls, type KnownSouls } from "./commands";
 import type { AppRuntime } from "./runtime";
-import { SoulSpecLoader } from "./loader";
-import { ActiveSoulPersistence } from "./persistence";
-import { buildSystemPrompt } from "./system-prompt";
-import { renderHeartbeatNotice } from "./heartbeat-notice";
-import { describeCause, notifyUI } from "./helpers/notify-ui";
-
-const _heartbeatCoordinator = { servicedKey: null as string | null };
-
-const HEARTBEAT_INTERVALS: Record<"off" | "lite" | "full", readonly number[]> = {
-  off: [],
-  lite: [6],
-  full: [6, 12, 18, 72, 108],
-};
-
-export function registerHeartbeatReminderHandler(pi: ExtensionAPI, runtime: AppRuntime): void {
-  let currentIdentity: string | null = null;
-  let count = 0;
-  let intervalIndex = 0;
-  let nextTurnAt = 0;
-
-  pi.on("turn_end", async (_event, ctx) => {
-    const heartbeatPipeline = Effect.gen(function* () {
-      const persistence = yield* ActiveSoulPersistence;
-      const activeSoul = yield* persistence.load();
-      if (!Option.isSome(activeSoul)) return { present: false as const };
-
-      const soul = activeSoul.value;
-      const identity = `${soul.soul}@${soul.updatedAt}`;
-      const mode = soul.heartbeatMode ?? ("lite" as const);
-
-      // Rationale [2] → git notes docs-code-rationale: docs/rationale/events.md
-      if (mode === "off" || soul.level < 3) {
-        return { present: true as const, identity, mode, content: null };
-      }
-
-      const loader = yield* SoulSpecLoader;
-      const { manifest } = yield* loader.load(soul.soul, soul.level);
-      const content = Option.fromNullishOr(manifest.heartbeatContent);
-
-      return {
-        present: true as const,
-        identity,
-        mode,
-        content: Option.isNone(content) ? null : content.value,
-      };
-    });
-
-    const result = await runtime.runPromise(
-      Effect.matchCause(heartbeatPipeline, {
-        onSuccess: (value) => ({ _tag: "success" as const, ...value }),
-        onFailure: (cause) => ({
-          _tag: "error" as const,
-          message: `Heartbeat reminder error: ${describeCause(cause)}`,
-        }),
-      }),
-    );
-
-    if (result._tag === "error") {
-      notifyUI(ctx, result.message, "warning");
-      return;
-    }
-
-    // No active Soul: nothing counts. Drop the anchor so the next activation
-    // starts a fresh schedule from count 0.
-    if (!result.present) {
-      currentIdentity = null;
-      return;
-    }
-
-    // A custom integer mode N is the degenerate gap list [N]; mode words look up
-    // their prefix-summed beats.
-    const intervals =
-      typeof result.mode === "number" ? [result.mode] : HEARTBEAT_INTERVALS[result.mode];
-
-    // New activation identity → re-anchor: the activation turn is count 0 (no
-    // fire) and the schedule restarts at the first beat.
-    if (result.identity !== currentIdentity) {
-      currentIdentity = result.identity;
-      count = 0;
-      intervalIndex = 0;
-      nextTurnAt = intervals.length > 0 ? intervals[0] : 0;
-      return;
-    }
-
-    // Same activation: advance the count and act only on a scheduled beat.
-    count++;
-    if (intervals.length === 0 || count !== nextTurnAt) return;
-
-    // Rationale [3] → git notes docs-code-rationale: docs/rationale/events.md
-    intervalIndex = Math.min(intervalIndex + 1, intervals.length - 1);
-    nextTurnAt += intervals[intervalIndex];
-
-    // Only an active, Level-3 Soul with heartbeat content actually sends.
-    if (result.content === null) return;
-
-    // Rationale [4] → git notes docs-code-rationale: docs/rationale/events.md
-    const beatKey = `${result.identity}#${count}`;
-    if (_heartbeatCoordinator.servicedKey === beatKey) return;
-    _heartbeatCoordinator.servicedKey = beatKey;
-    // Rationale [5] → git notes docs-code-rationale: docs/rationale/events.md
-    pi.sendMessage({
-      customType: "soul-heartbeat-reminder",
-      content: renderHeartbeatNotice(result.content),
-      display: false,
-    });
-  });
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Session Start
-// ═══════════════════════════════════════════════════════════════════════════
+import type { SoulSession } from "./session-soul";
+import { notifyUI } from "./helpers/notify-ui";
 
 /**
- * Register the handlers for a started session and for a switch to a new one.
- * Lists the souls for tab completion, and preloads the persisted active soul.
+ * Register the handlers for the start, the change, the clearing and the compaction of a session.
+ * A started or new session lists the souls for tab completion, and shows which soul it has.
  */
-export function registerSessionStartHandler(
+export function registerSessionHandlers(
   pi: ExtensionAPI,
   runtime: AppRuntime,
+  session: SoulSession,
   knownSouls: KnownSouls,
 ): void {
-  const preloadSoul = async (ctx: ExtensionContext) => {
-    const preloadPipeline = Effect.gen(function* () {
-      const souls = yield* scanSouls(knownSouls);
-      const persistence = yield* ActiveSoulPersistence;
-      const activeSoul = yield* persistence.load();
+  const showSoul = (ctx: ExtensionContext) =>
+    runtime.runPromise(
+      Effect.gen(function* () {
+        const souls = yield* scanSouls(knownSouls);
+        const soul = yield* session.current;
 
-      if (Option.isSome(activeSoul)) {
-        const soul = activeSoul.value;
-        const loader = yield* SoulSpecLoader;
-        const { manifest } = yield* loader.load(soul.soul, soul.level);
-        notifyUI(ctx, `Soul auto-loaded: ${manifest.displayName}`, "info");
-      } else if (souls.length > 0) {
-        const count = souls.length;
-        notifyUI(ctx, `Souls available (${count}). Use /soul <name> to activate one.`, "info");
-      } else {
-        notifyUI(ctx, NO_SOULS_FOUND, "info");
-      }
-    });
-
-    const result = await runtime.runPromise(
-      Effect.matchCause(preloadPipeline, {
-        onSuccess: () => ({ _tag: "success" as const }),
-        onFailure: (cause) => ({
-          _tag: "error" as const,
-          message: `Error in session_start: ${describeCause(cause)}`,
-        }),
-      }),
+        if (soul) {
+          notifyUI(ctx, `Soul auto-loaded: ${soul.manifest.displayName}`, "info");
+        } else if (souls.length > 0) {
+          const count = souls.length;
+          notifyUI(ctx, `Souls available (${count}). Use /soul <name> to activate one.`, "info");
+        } else {
+          notifyUI(ctx, NO_SOULS_FOUND, "info");
+        }
+      }).pipe(notifyFailure(ctx, "Error in session_start")),
     );
 
-    if (result._tag === "error") {
-      notifyUI(ctx, result.message, "error");
-    }
-  };
+  pi.on("session_start", (_event, ctx) => showSoul(ctx));
 
-  pi.on("session_start", (_event, ctx) => preloadSoul(ctx));
   pi.on("session_switch", async (event, ctx) => {
-    if (event.reason === "new") await preloadSoul(ctx);
+    if (event.reason === "fork") return;
+    session.startConversation();
+    if (event.reason === "new") await showSoul(ctx);
   });
+
+  pi.on("session_clear", () => session.clear());
+
+  pi.on("session_compact", (_event, ctx) =>
+    runtime.runPromise(
+      Effect.map(session.compact(ctx.sessionManager), (message) => {
+        if (message) pi.sendMessage(message, { deliverAs: "steer" });
+      }),
+    ),
+  );
 }
 
 /**
  * Register the `before_agent_start` event handler.
- * Adds the active soul's prompt as a block after the blocks of the system prompt.
+ * Adds the soul of the conversation as a block after the blocks of the system prompt, and the
+ * message that goes with the prompt.
  */
-export function registerBeforeAgentStartHandler(pi: ExtensionAPI, runtime: AppRuntime): void {
-  pi.on("before_agent_start", async (event, ctx) => {
-    const beforeAgentPipeline = Effect.gen(function* () {
-      const persistence = yield* ActiveSoulPersistence;
-      const activeSoul = yield* persistence.load();
-      if (!Option.isSome(activeSoul)) return undefined;
+export function registerBeforeAgentStartHandler(
+  pi: ExtensionAPI,
+  runtime: AppRuntime,
+  session: SoulSession,
+): void {
+  pi.on("before_agent_start", (event, ctx) => {
+    if (event.reason === "revive") return undefined;
 
-      const soul = activeSoul.value;
-      const loader = yield* SoulSpecLoader;
-      const { manifest } = yield* loader.load(soul.soul, soul.level);
-
-      return { systemPrompt: [...event.systemPrompt, buildSystemPrompt(manifest, soul.level)] };
-    });
-
-    const result = await runtime.runPromise(
-      Effect.matchCause(beforeAgentPipeline, {
-        onSuccess: (injection) => ({ _tag: "success" as const, injection }),
-        onFailure: (cause) => ({
-          _tag: "error" as const,
-          message: `Error injecting soul prompt: ${describeCause(cause)}`,
+    return runtime.runPromise(
+      session.startPrompt(ctx.sessionManager).pipe(
+        Effect.map(({ head, message }) => {
+          if (!head && !message) return undefined;
+          return { systemPrompt: head ? [...event.systemPrompt, head] : undefined, message };
         }),
+        notifyFailure(ctx, "Error injecting soul prompt"),
+      ),
+    );
+  });
+}
+
+/**
+ * Register the `turn_end` event handler.
+ * Counts the turn, and sends a changed soul or a heartbeat before the next call of the run.
+ */
+export function registerTurnEndHandler(
+  pi: ExtensionAPI,
+  runtime: AppRuntime,
+  session: SoulSession,
+): void {
+  pi.on("turn_end", ({ message, toolResults }, ctx) => {
+    const stopReason = message.role === "assistant" ? message.stopReason : undefined;
+    const isAnswer = stopReason !== "error";
+    // NOTE: a cut or failed answer has results for its tool calls too, but OMP has run none of them.
+    const hasRunTools = stopReason === "toolUse" || stopReason === "stop";
+    const hasYielded = toolResults.some(
+      ({ toolName, isError }) => toolName === "yield" && !isError,
+    );
+    const runGoesOn = hasRunTools && toolResults.length > 0 && !hasYielded;
+
+    return runtime.runPromise(
+      // NOTE: OMP does not wait for this handler, and a late message starts one more model call.
+      Effect.map(session.endTurn({ isAnswer, runGoesOn }, ctx.sessionManager), (next) => {
+        if (next) pi.sendMessage(next, { deliverAs: "aside" });
       }),
     );
-
-    if (result._tag === "error") {
-      notifyUI(ctx, result.message, "error");
-      return;
-    }
-
-    return result.injection;
   });
 }

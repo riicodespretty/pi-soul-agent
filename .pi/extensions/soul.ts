@@ -9,10 +9,11 @@ import {
   type KnownSouls,
 } from "../../src/commands";
 import {
-  registerSessionStartHandler,
   registerBeforeAgentStartHandler,
-  registerHeartbeatReminderHandler,
+  registerSessionHandlers,
+  registerTurnEndHandler,
 } from "../../src/events";
+import { makeSoulSession } from "../../src/session-soul";
 
 /**
  * Pi Soul Agent Extension Entry Point
@@ -21,16 +22,17 @@ import {
  */
 export default function piSoulAgent(pi: ExtensionAPI) {
   const runtime = makeRuntime(pi.logger);
+  const session = makeSoulSession();
   const knownSouls: KnownSouls = MutableRef.make([]);
 
   // Register commands
   registerSoulListCommand(pi, runtime, knownSouls);
-  registerSoulCommand(pi, runtime, knownSouls);
-  registerSoulInfoCommand(pi, runtime, knownSouls);
-  registerSoulHeartbeatCommand(pi, runtime, knownSouls);
+  registerSoulCommand(pi, runtime, session, knownSouls);
+  registerSoulInfoCommand(pi, runtime, session, knownSouls);
+  registerSoulHeartbeatCommand(pi, runtime, session, knownSouls);
 
   // Register event handlers
-  registerSessionStartHandler(pi, runtime, knownSouls);
-  registerBeforeAgentStartHandler(pi, runtime);
-  registerHeartbeatReminderHandler(pi, runtime);
+  registerSessionHandlers(pi, runtime, session, knownSouls);
+  registerBeforeAgentStartHandler(pi, runtime, session);
+  registerTurnEndHandler(pi, runtime, session);
 }

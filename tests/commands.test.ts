@@ -1,26 +1,15 @@
 import fs from "node:fs";
 import { describe, it, expect } from "@effect/vitest";
-import { Cause, Effect, Layer, MutableRef, Option } from "effect";
+import { Cause, Effect, Layer, Option } from "effect";
 import { layer as NodeFileSystemLayer } from "@effect/platform-node/NodeFileSystem";
 import { layer as NodePathLayer } from "@effect/platform-node/NodePath";
-import {
-  parseSoulCommandArgs,
-  heartbeatLevelNotice,
-  activateSoulPipeline,
-  registerSoulCommand,
-  registerSoulHeartbeatCommand,
-  registerSoulInfoCommand,
-  registerSoulListCommand,
-  soulHeartbeatPipeline,
-  type KnownSouls,
-} from "../src/commands";
+import piSoulAgent from "../.pi/extensions/soul";
+import { parseSoulCommandArgs } from "../src/commands";
 import { SoulLoadError } from "../src/errors";
-import { registerSessionStartHandler } from "../src/events";
 import { describeCause } from "../src/helpers/notify-ui";
-import { SoulSpecLoader } from "../src/loader";
 import { ActiveSoulPersistence } from "../src/persistence";
 import { createFakeHost } from "./fake-host";
-import { createTestRuntime, stubFolders } from "./helpers";
+import { stubFolders } from "./helpers";
 
 describe("parseSoulCommandArgs", () => {
   it("parses '--clear' as deactivate", () => {
@@ -158,22 +147,21 @@ describe("parseSoulCommandArgs", () => {
 
 const ACTIVE_SOUL = "~/.pi/agent/.active-soul.json";
 
-/** A session with every command, over new folders that hold only `files`. */
+/** A session with the extension, over new folders that hold only `files`. */
 const startSession = (files: Record<string, string> = {}) => {
   const at = stubFolders(files);
-  const { logger, runtime } = createTestRuntime();
   const host = createFakeHost();
-  const knownSouls: KnownSouls = MutableRef.make([]);
-  registerSoulListCommand(host.pi, runtime, knownSouls);
-  registerSoulCommand(host.pi, runtime, knownSouls);
-  registerSoulInfoCommand(host.pi, runtime, knownSouls);
-  registerSoulHeartbeatCommand(host.pi, runtime, knownSouls);
-  registerSessionStartHandler(host.pi, runtime, knownSouls);
-  return { at, host, logger };
+  piSoulAgent(host.pi);
+  return {
+    at,
+    host,
+    logger: host.logger,
+    savedSoul: (): unknown => JSON.parse(fs.readFileSync(at(ACTIVE_SOUL), "utf8")),
+  };
 };
 
-/** The services of the pipelines, over the folders of the test. */
-const servicesLayer = Layer.mergeAll(SoulSpecLoader.layer, ActiveSoulPersistence.layer).pipe(
+/** The persistence service, over the folders of the test. */
+const persistenceLayer = ActiveSoulPersistence.layer.pipe(
   Layer.provideMerge(Layer.mergeAll(NodeFileSystemLayer, NodePathLayer)),
 );
 
@@ -186,6 +174,7 @@ const twoSouls = {
   "~/.pi/agent/souls/riico/zen/SOUL.md": "Breathe.",
 };
 const twoSoulsListed = "coder-v2 — Coder\n  Writes code\nriico/zen\n  Breathes";
+const coderPrompt = "\n\n── Personality\n\nWrite code.";
 
 describe("/soul-list", () => {
   it("shows every soul by its key, also after one of them is activated", async () => {
@@ -255,7 +244,7 @@ describe("/soul", () => {
   });
 
   it("activates a soul by its manifest name, and saves its key", async () => {
-    const { at, host } = startSession(twoSouls);
+    const { host, savedSoul } = startSession(twoSouls);
 
     await host.run("soul", "coder --level 3");
 
@@ -265,18 +254,65 @@ describe("/soul", () => {
         level: "info",
       },
     ]);
-    expect(host.sent).toEqual([
-      expect.objectContaining({
-        customType: "soulspec",
-        content: "\n\n── Personality\n\nWrite code.",
-      }),
-    ]);
-    expect(JSON.parse(fs.readFileSync(at(ACTIVE_SOUL), "utf8"))).toEqual({
+    expect(savedSoul()).toEqual({
       soul: "coder-v2",
       level: 3,
       updatedAt: expect.any(Number),
       heartbeatMode: "lite",
     });
+    expect(host.sent).toEqual([]);
+    expect(await host.prompt(["A"])).toEqual({ systemPrompt: ["A", coderPrompt] });
+  });
+
+  it.each([
+    { successor: "", manifest: "{}", warning: "This soul is deprecated." },
+    {
+      successor: " and names its successor",
+      manifest: '{ "supersededBy": "riico/zen" }',
+      warning: "This soul is deprecated. Use riico/zen instead.",
+    },
+  ])("warns about a deprecated soul$successor", async ({ manifest, warning }) => {
+    const { host } = startSession({
+      "~/.pi/agent/souls/old/soul.json": JSON.stringify({
+        ...JSON.parse(manifest),
+        displayName: "Old",
+        deprecated: true,
+      }),
+      "~/.pi/agent/souls/old/SOUL.md": "Be old.",
+    });
+
+    await host.run("soul", "old");
+
+    expect(host.notices).toEqual([
+      {
+        message: "Now using soul: Old (level 2). This soul will auto-load in future sessions.",
+        level: "info",
+      },
+      { message: warning, level: "warning" },
+    ]);
+  });
+
+  it("shows why it cannot save, and leaves the soul of the session as it was", async () => {
+    const { at, host } = startSession({
+      ...twoSouls,
+      [ACTIVE_SOUL]: '{ "soul": "coder-v2", "level": 2, "updatedAt": 1 }',
+    });
+    await host.prompt();
+    fs.rmSync(at(ACTIVE_SOUL));
+    fs.mkdirSync(at(`${ACTIVE_SOUL}/folder`), { recursive: true });
+
+    await host.run("soul", "riico/zen");
+    await host.run("soul", "--heartbeat full");
+    await host.run("soul", "--clear");
+
+    expect(host.notices).toEqual(
+      [
+        /^Error activating soul: FileSystemError: Failed to save active soul\n/,
+        /^Error updating heartbeat mode: FileSystemError: Failed to save active soul\n/,
+        /^Error deactivating soul: FileSystemError: Failed to clear active soul\n/,
+      ].map((message) => ({ message: expect.stringMatching(message), level: "error" })),
+    );
+    expect(await host.prompt(["A"])).toEqual({ systemPrompt: ["A", coderPrompt] });
   });
 
   it("keeps the saved soul when the new one is not found", async () => {
@@ -305,6 +341,37 @@ describe("/soul", () => {
       level: "info",
     });
     expect(fs.existsSync(at(ACTIVE_SOUL))).toBe(false);
+    expect(await host.prompt()).toBeUndefined();
+  });
+
+  it("clears the soul of the session after another process has removed the saved file", async () => {
+    const { at, host } = startSession(twoSouls);
+    await host.run("soul", "coder");
+    fs.rmSync(at(ACTIVE_SOUL));
+
+    await host.run("soul", "--clear");
+
+    expect(host.notices.at(-1)).toEqual({
+      message: "Soul deactivated. No soul will auto-load in future sessions.",
+      level: "info",
+    });
+    expect(await host.prompt()).toBeUndefined();
+  });
+
+  it("has no soul to set the heartbeat mode on", async () => {
+    const { at, host } = startSession(twoSouls);
+
+    await host.run("soul", "--heartbeat lite");
+
+    expect(host.notices).toEqual([
+      {
+        message: expect.stringMatching(
+          /^Error updating heartbeat mode: FileSystemError: Failed to update heartbeat mode\n/,
+        ),
+        level: "error",
+      },
+    ]);
+    expect(fs.existsSync(at(ACTIVE_SOUL))).toBe(false);
   });
 });
 
@@ -324,6 +391,38 @@ describe("/soul-info", () => {
       { message: `${info}\n\n\n\n── Personality\n\nWrite code.`, level: "info" },
     ]);
   });
+
+  it("shows the soul of the session and not a soul that another process has saved", async () => {
+    const { at, host } = startSession(twoSouls);
+    await host.run("soul-info");
+    await host.run("soul", "coder");
+    fs.writeFileSync(at(ACTIVE_SOUL), '{ "soul": "riico/zen", "level": 1, "updatedAt": 2 }');
+
+    await host.run("soul-info");
+
+    expect(host.notices[0]).toEqual({
+      message: "No active soul. Use /soul <name> to activate one.",
+      level: "info",
+    });
+    expect(host.notices.at(-1)?.message).toMatch(/^Active soul: coder-v2 — Coder\n/);
+  });
+
+  it("shows why the saved soul cannot be loaded", async () => {
+    const { host } = startSession({
+      [ACTIVE_SOUL]: '{ "soul": "ghost", "level": 2, "updatedAt": 1 }',
+    });
+
+    await host.run("soul-info");
+
+    expect(host.notices).toEqual([
+      {
+        message: expect.stringMatching(
+          /^Error getting soul info: SoulLoadError: Soul "ghost" not found\n/,
+        ),
+        level: "error",
+      },
+    ]);
+  });
 });
 
 describe("heartbeatMode persistence round-trip", () => {
@@ -337,214 +436,170 @@ describe("heartbeatMode persistence round-trip", () => {
       if (Option.isSome(loaded)) {
         expect(loaded.value.heartbeatMode).toBe(10);
       }
-    }).pipe(Effect.provide(servicesLayer)),
+    }).pipe(Effect.provide(persistenceLayer)),
   );
 });
 
-describe("setHeartbeatPipeline (persist-and-warn on sub-Level-3 soul)", () => {
-  // Mirrors the /soul --heartbeat handler pipeline: persist the mode, then read
-  // the active soul's level to decide whether a "needs Level 3" notice fires.
-  const setHeartbeatEffect = (mode: Parameters<typeof heartbeatLevelNotice>[0]) =>
-    Effect.gen(function* () {
-      const persistence = yield* ActiveSoulPersistence;
-      yield* persistence.updateHeartbeatMode(mode);
-      const loaded = yield* persistence.load();
-      return loaded;
+describe("/soul --heartbeat (persist-and-warn on sub-Level-3 soul)", () => {
+  const needsLevel3 = {
+    message:
+      "Heartbeat needs level 3 to send reminders; will activate when this soul is loaded at level 3.",
+    level: "warning",
+  };
+  const setHeartbeatMode = async (level: number, previousMode: string, args: string) => {
+    const { host, savedSoul } = startSession({
+      ...twoSouls,
+      [ACTIVE_SOUL]: JSON.stringify({
+        soul: "coder-v2",
+        level,
+        updatedAt: 1,
+        heartbeatMode: previousMode,
+      }),
+    });
+    await host.run("soul", `--heartbeat ${args}`);
+    return { notices: host.notices, saved: savedSoul() };
+  };
+
+  it("persists a lite cadence on a Level-2 soul AND surfaces a Level-3 notice", async () => {
+    const { notices, saved } = await setHeartbeatMode(2, "off", "lite");
+
+    expect(saved).toMatchObject({ soul: "coder-v2", level: 2, heartbeatMode: "lite" });
+    expect(notices).toEqual([
+      needsLevel3,
+      { message: "Heartbeat mode set to lite.", level: "info" },
+    ]);
+  });
+
+  it("persists a custom N cadence on a Level-1 soul AND surfaces a Level-3 notice", async () => {
+    const { notices, saved } = await setHeartbeatMode(1, "off", "10");
+
+    expect(saved).toMatchObject({ soul: "coder-v2", level: 1, heartbeatMode: 10 });
+    expect(notices).toEqual([needsLevel3, { message: "Heartbeat mode set to 10.", level: "info" }]);
+  });
+
+  it("persists a lite cadence on a Level-3 soul with NO notice (no false warning)", async () => {
+    const { notices, saved } = await setHeartbeatMode(3, "off", "lite");
+
+    expect(saved).toMatchObject({ soul: "coder-v2", level: 3, heartbeatMode: "lite" });
+    expect(notices).toEqual([
+      { message: "Heartbeat mode set to lite. Takes effect on the next turn.", level: "info" },
+    ]);
+  });
+
+  it("setting off on a sub-Level-3 soul persists with NO notice (nothing to fire)", async () => {
+    const { notices, saved } = await setHeartbeatMode(2, "lite", "off");
+
+    expect(saved).toMatchObject({ soul: "coder-v2", level: 2, heartbeatMode: "off" });
+    expect(notices).toEqual([{ message: "Heartbeat reminders disabled.", level: "info" }]);
+  });
+
+  it("a fresh activation defaults to lite, never inheriting the prior soul's cadence", async () => {
+    const { host, savedSoul } = startSession(twoSouls);
+
+    await host.run("soul", "coder");
+    await host.run("soul", "--heartbeat full");
+    expect(savedSoul()).toMatchObject({ soul: "coder-v2", heartbeatMode: "full" });
+
+    await host.run("soul", "riico/zen");
+    expect(savedSoul()).toMatchObject({ soul: "riico/zen", heartbeatMode: "lite" });
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Command: /soul-heartbeat — manual grounding
+// ═══════════════════════════════════════════════════════════════════════════
+
+describe("/soul-heartbeat (manual grounding of the active soul)", () => {
+  const withContent = {
+    "~/.pi/agent/souls/zen/soul.json":
+      '{ "files": { "soul": "SOUL.md", "heartbeat": "HEARTBEAT.md" } }',
+    "~/.pi/agent/souls/zen/SOUL.md": "Breathe.",
+    "~/.pi/agent/souls/zen/HEARTBEAT.md":
+      "# HEARTBEAT.md\n\nRe-ground: verify by behavior, not tone.\n",
+  };
+  const activeZen = (level: number, heartbeatMode: string) => ({
+    [ACTIVE_SOUL]: JSON.stringify({ soul: "zen", level, updatedAt: 1, heartbeatMode }),
+  });
+  const heartbeat = {
+    message: {
+      customType: "soul-heartbeat-reminder",
+      content:
+        "<system-notice>\nSoul heartbeat grounding — active soul's HEARTBEAT.md:\n\n# HEARTBEAT.md\n\nRe-ground: verify by behavior, not tone.\n</system-notice>",
+      display: false,
+    },
+    options: undefined,
+  };
+  const groundManually = async (files: Record<string, string>) => {
+    const { host } = startSession(files);
+    await host.run("soul-heartbeat");
+    return host;
+  };
+
+  it("active Level-3 soul with heartbeat content resolves to send, carrying that content", async () => {
+    const { notices, sent } = await groundManually({ ...withContent, ...activeZen(3, "lite") });
+
+    expect(sent).toEqual([heartbeat]);
+    expect(notices).toEqual([
+      { message: "Heartbeat sent. The active soul has been re-grounded.", level: "info" },
+    ]);
+  });
+
+  it("heartbeatMode 'off' still resolves to send (mode is ignored)", async () => {
+    const { sent } = await groundManually({ ...withContent, ...activeZen(3, "off") });
+
+    expect(sent).toEqual([heartbeat]);
+  });
+
+  it("no active soul resolves to a no-active-soul refusal", async () => {
+    const { notices, sent } = await groundManually(withContent);
+
+    expect(sent).toEqual([]);
+    expect(notices).toEqual([
+      { message: "No active soul. Use /soul <name> to activate one.", level: "info" },
+    ]);
+  });
+
+  it("active soul below Level 3 resolves to a level-too-low refusal carrying the level", async () => {
+    const { notices, sent } = await groundManually({ ...withContent, ...activeZen(2, "lite") });
+
+    expect(sent).toEqual([]);
+    expect(notices).toEqual([
+      {
+        message:
+          "Heartbeat content loads at Level 3; the active soul is at Level 2. Re-activate with /soul <name> --level 3 to enable it.",
+        level: "info",
+      },
+    ]);
+  });
+
+  it("active Level-3 soul with no heartbeat content resolves to a no-content refusal", async () => {
+    const { notices, sent } = await groundManually({
+      ...withContent,
+      "~/.pi/agent/souls/mute/soul.json": '{ "files": { "soul": "SOUL.md" } }',
+      "~/.pi/agent/souls/mute/SOUL.md": "Be silent.",
+      [ACTIVE_SOUL]: '{ "soul": "mute", "level": 3, "updatedAt": 1 }',
     });
 
-  it.effect("persists a lite cadence on a Level-2 soul AND surfaces a Level-3 notice", () =>
-    Effect.gen(function* () {
-      stubFolders();
-      const persistence = yield* ActiveSoulPersistence;
-      // Active soul is below the Level-3 content gate.
-      yield* persistence.save("zen", 2, "off");
+    expect(sent).toEqual([]);
+    expect(notices).toEqual([{ message: "This soul has no heartbeat content.", level: "info" }]);
+  });
 
-      const loaded = yield* setHeartbeatEffect("lite");
+  it("does not move the schedule", async () => {
+    const { host } = startSession({ ...withContent, ...activeZen(3, "off") });
+    await host.run("soul", "--heartbeat 2");
+    const turn = {
+      message: { role: "assistant", stopReason: "toolUse" },
+      toolResults: [{ toolName: "read", isError: false }],
+    };
+    await host.prompt();
+    await host.emit("turn_end", turn);
+    await host.emit("turn_end", turn);
 
-      // (a) the setting is PERSISTED, not swallowed.
-      expect(Option.isSome(loaded)).toBe(true);
-      if (Option.isSome(loaded)) {
-        expect(loaded.value.heartbeatMode).toBe("lite");
-        expect(loaded.value.level).toBe(2);
-        // (b) a notice mentioning Level 3 is surfaced.
-        const notice = heartbeatLevelNotice(loaded.value.heartbeatMode, loaded.value.level);
-        expect(notice).toBeDefined();
-        expect(notice).toMatch(/level 3/i);
-      }
-    }).pipe(Effect.provide(servicesLayer)),
-  );
+    await host.run("soul-heartbeat");
+    await host.emit("turn_end", turn);
 
-  it.effect("persists a custom N cadence on a Level-1 soul AND surfaces a Level-3 notice", () =>
-    Effect.gen(function* () {
-      stubFolders();
-      const persistence = yield* ActiveSoulPersistence;
-      yield* persistence.save("zen", 1, "off");
-
-      const loaded = yield* setHeartbeatEffect(10);
-
-      expect(Option.isSome(loaded)).toBe(true);
-      if (Option.isSome(loaded)) {
-        expect(loaded.value.heartbeatMode).toBe(10);
-        const notice = heartbeatLevelNotice(loaded.value.heartbeatMode, loaded.value.level);
-        expect(notice).toBeDefined();
-        expect(notice).toMatch(/level 3/i);
-      }
-    }).pipe(Effect.provide(servicesLayer)),
-  );
-
-  it.effect("persists a lite cadence on a Level-3 soul with NO notice (no false warning)", () =>
-    Effect.gen(function* () {
-      stubFolders();
-      const persistence = yield* ActiveSoulPersistence;
-      yield* persistence.save("zen", 3, "off");
-
-      const loaded = yield* setHeartbeatEffect("lite");
-
-      expect(Option.isSome(loaded)).toBe(true);
-      if (Option.isSome(loaded)) {
-        expect(loaded.value.heartbeatMode).toBe("lite");
-        const notice = heartbeatLevelNotice(loaded.value.heartbeatMode, loaded.value.level);
-        expect(notice).toBeUndefined();
-      }
-    }).pipe(Effect.provide(servicesLayer)),
-  );
-
-  it.effect("setting off on a sub-Level-3 soul persists with NO notice (nothing to fire)", () =>
-    Effect.gen(function* () {
-      stubFolders();
-      const persistence = yield* ActiveSoulPersistence;
-      yield* persistence.save("zen", 2, "lite");
-
-      const loaded = yield* setHeartbeatEffect("off");
-
-      expect(Option.isSome(loaded)).toBe(true);
-      if (Option.isSome(loaded)) {
-        expect(loaded.value.heartbeatMode).toBe("off");
-        const notice = heartbeatLevelNotice(loaded.value.heartbeatMode, loaded.value.level);
-        expect(notice).toBeUndefined();
-      }
-    }).pipe(Effect.provide(servicesLayer)),
-  );
-});
-
-describe("activateSoulPipeline (no cross-soul heartbeatMode inheritance)", () => {
-  it.effect("a fresh activation defaults to lite, never inheriting the prior soul's cadence", () =>
-    Effect.gen(function* () {
-      stubFolders({
-        "~/.pi/agent/souls/soul-a/soul.json": "{}",
-        "~/.pi/agent/souls/soul-a/SOUL.md": "",
-        "~/.pi/agent/souls/soul-b/soul.json": "{}",
-        "~/.pi/agent/souls/soul-b/SOUL.md": "",
-      });
-      const persistence = yield* ActiveSoulPersistence;
-
-      yield* activateSoulPipeline("soul-a", 2);
-      yield* persistence.updateHeartbeatMode("full");
-
-      const afterA = yield* persistence.load();
-      expect(Option.isSome(afterA)).toBe(true);
-      if (Option.isSome(afterA)) {
-        expect(afterA.value.soul).toBe("soul-a");
-        expect(afterA.value.heartbeatMode).toBe("full");
-      }
-
-      yield* activateSoulPipeline("soul-b", 2);
-
-      const afterB = yield* persistence.load();
-      expect(Option.isSome(afterB)).toBe(true);
-      if (Option.isSome(afterB)) {
-        expect(afterB.value.soul).toBe("soul-b");
-        expect(afterB.value.heartbeatMode).toBe("lite");
-      }
-    }).pipe(Effect.provide(servicesLayer)),
-  );
-});
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Command: /soul-heartbeat — manual grounding pipeline
-// ═══════════════════════════════════════════════════════════════════════════
-
-describe("soulHeartbeatPipeline (manual grounding of the active soul)", () => {
-  const HEARTBEAT_BODY = "# HEARTBEAT.md\n\nRe-ground: verify by behavior, not tone.";
-
-  const withContent = {
-    "~/.pi/agent/souls/zen/soul.json": '{ "files": { "heartbeat": "HEARTBEAT.md" } }',
-    "~/.pi/agent/souls/zen/SOUL.md": "",
-    "~/.pi/agent/souls/zen/HEARTBEAT.md": HEARTBEAT_BODY,
-  };
-  const withoutHeartbeatFile = {
-    "~/.pi/agent/souls/zen/soul.json": "{}",
-    "~/.pi/agent/souls/zen/SOUL.md": "",
-  };
-
-  it.effect(
-    "active Level-3 soul with heartbeat content resolves to send, carrying that content",
-    () =>
-      Effect.gen(function* () {
-        stubFolders(withContent);
-        const persistence = yield* ActiveSoulPersistence;
-        yield* persistence.save("zen", 3, "lite");
-
-        const result = yield* soulHeartbeatPipeline();
-
-        expect(result._tag).toBe("Send");
-        if (result._tag === "Send") {
-          expect(result.content).toBe(HEARTBEAT_BODY);
-        }
-      }).pipe(Effect.provide(servicesLayer)),
-  );
-
-  it.effect("heartbeatMode 'off' still resolves to send (mode is ignored)", () =>
-    Effect.gen(function* () {
-      stubFolders(withContent);
-      const persistence = yield* ActiveSoulPersistence;
-      yield* persistence.save("zen", 3, "off");
-
-      const result = yield* soulHeartbeatPipeline();
-
-      expect(result._tag).toBe("Send");
-      if (result._tag === "Send") {
-        expect(result.content).toBe(HEARTBEAT_BODY);
-      }
-    }).pipe(Effect.provide(servicesLayer)),
-  );
-
-  it.effect("no active soul resolves to a no-active-soul refusal", () =>
-    Effect.gen(function* () {
-      stubFolders(withContent);
-      const result = yield* soulHeartbeatPipeline();
-      expect(result._tag).toBe("NoActiveSoul");
-    }).pipe(Effect.provide(servicesLayer)),
-  );
-
-  it.effect(
-    "active soul below Level 3 resolves to a level-too-low refusal carrying the level",
-    () =>
-      Effect.gen(function* () {
-        stubFolders(withContent);
-        const persistence = yield* ActiveSoulPersistence;
-        yield* persistence.save("zen", 2, "lite");
-
-        const result = yield* soulHeartbeatPipeline();
-
-        expect(result._tag).toBe("LevelTooLow");
-        if (result._tag === "LevelTooLow") {
-          expect(result.level).toBe(2);
-        }
-      }).pipe(Effect.provide(servicesLayer)),
-  );
-
-  it.effect("active Level-3 soul with no heartbeat content resolves to a no-content refusal", () =>
-    Effect.gen(function* () {
-      stubFolders(withoutHeartbeatFile);
-      const persistence = yield* ActiveSoulPersistence;
-      yield* persistence.save("zen", 3, "lite");
-
-      const result = yield* soulHeartbeatPipeline();
-
-      expect(result._tag).toBe("NoHeartbeatContent");
-    }).pipe(Effect.provide(servicesLayer)),
-  );
+    expect(host.sent).toEqual([heartbeat, { ...heartbeat, options: { deliverAs: "aside" } }]);
+  });
 });
 
 describe("tab completion of /soul", () => {
@@ -683,6 +738,6 @@ describe("ActiveSoulPersistence.load — Schema validation at the JSON boundary"
       const loaded = yield* persistence.load();
 
       expect(Option.isNone(loaded)).toBe(true);
-    }).pipe(Effect.provide(servicesLayer)),
+    }).pipe(Effect.provide(persistenceLayer)),
   );
 });

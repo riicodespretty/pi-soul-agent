@@ -1,11 +1,14 @@
-import { Data, Effect, MutableRef, Option, pipe } from "effect";
-import type { ExtensionAPI, ExtensionCommandContext } from "@oh-my-pi/pi-coding-agent";
+import { type Cause, Effect, MutableRef, Option, pipe } from "effect";
+import type {
+  ExtensionAPI,
+  ExtensionCommandContext,
+  ExtensionContext,
+} from "@oh-my-pi/pi-coding-agent";
 import type { AppRuntime } from "./runtime";
+import type { SoulSession } from "./session-soul";
 import type { HeartbeatMode, ParsedSoulCommand } from "./types";
 import { SoulSpecLoader, type LoadedSoul } from "./loader";
-import { ActiveSoulPersistence } from "./persistence";
-import { buildSystemPrompt } from "./system-prompt";
-import { renderHeartbeatNotice } from "./heartbeat-notice";
+import { heartbeatMessage } from "./heartbeat-notice";
 import { describeCause, notifyUI } from "./helpers/notify-ui";
 
 export function parseSoulCommandArgs(args: string): ParsedSoulCommand {
@@ -67,12 +70,19 @@ export function parseSoulCommandArgs(args: string): ParsedSoulCommand {
  * the soul is loaded at Level 3. `off` never warns (nothing was going to fire).
  * Returns the notice string, or `undefined` when no notice is warranted.
  */
-export function heartbeatLevelNotice(mode: HeartbeatMode, level: number): string | undefined {
+function heartbeatLevelNotice(mode: HeartbeatMode, level: number): string | undefined {
   if (mode === "off" || level >= 3) return undefined;
   return "Heartbeat needs level 3 to send reminders; will activate when this soul is loaded at level 3.";
 }
 
 export const NO_SOULS_FOUND = "No souls found. Create a souls/ directory with soul.json files.";
+const NO_ACTIVE_SOUL = "No active soul. Use /soul <name> to activate one.";
+
+/** Turns a failure into an error notice that starts with `headline`. */
+export const notifyFailure = (ctx: ExtensionContext, headline: string) =>
+  Effect.catchCause((cause: Cause.Cause<unknown>) =>
+    Effect.sync(() => notifyUI(ctx, `${headline}: ${describeCause(cause)}`, "error")),
+  );
 
 function soulLineParts({ key, manifest }: LoadedSoul): { namePart: string; summary: string } {
   const summary = manifest.disclosure?.summary ?? manifest.description ?? "";
@@ -127,18 +137,6 @@ export function registerSoulListCommand(
 // Command: /soul
 // ═══════════════════════════════════════════════════════════════════════════
 
-export function activateSoulPipeline(soulName: string, level: number) {
-  return Effect.gen(function* () {
-    const loader = yield* SoulSpecLoader;
-    const persistence = yield* ActiveSoulPersistence;
-
-    const { key, manifest } = yield* loader.load(soulName, level);
-    const systemPrompt = buildSystemPrompt(manifest, level);
-    yield* persistence.save(key, level);
-    return { manifest, systemPrompt } as const;
-  });
-}
-
 /**
  * Register the `/soul` command.
  * Activate, deactivate, or get info about a soul.
@@ -146,6 +144,7 @@ export function activateSoulPipeline(soulName: string, level: number) {
 export function registerSoulCommand(
   pi: ExtensionAPI,
   runtime: AppRuntime,
+  session: SoulSession,
   knownSouls: KnownSouls,
 ): void {
   pi.registerCommand("soul", {
@@ -249,74 +248,38 @@ export function registerSoulCommand(
       }
 
       if (parsed.action === "heartbeat") {
-        const updateHeartbeatPipeline = Effect.gen(function* () {
-          const persistence = yield* ActiveSoulPersistence;
-          yield* persistence.updateHeartbeatMode(parsed.mode);
-          // Rationale [2] → git notes docs-code-rationale: docs/rationale/commands.md
-          const active = yield* persistence.load();
-          return Option.isSome(active) ? active.value.level : undefined;
-        });
+        const { mode, warning } = parsed;
+        await runtime.runPromise(
+          session.setHeartbeatMode(mode).pipe(
+            Effect.map(({ level }) => {
+              if (warning) notifyUI(ctx, warning, "warning");
 
-        const result = await runtime.runPromise(
-          Effect.matchCause(updateHeartbeatPipeline, {
-            onSuccess: (level) => ({ _tag: "success" as const, level }),
-            onFailure: (cause) => ({
-              _tag: "error" as const,
-              message: `Error updating heartbeat mode: ${describeCause(cause)}`,
+              const levelNotice = heartbeatLevelNotice(mode, level);
+              if (levelNotice) notifyUI(ctx, levelNotice, "warning");
+
+              const settingMsg =
+                mode === "off"
+                  ? "Heartbeat reminders disabled."
+                  : levelNotice
+                    ? `Heartbeat mode set to ${mode}.`
+                    : `Heartbeat mode set to ${mode}. Takes effect on the next turn.`;
+              notifyUI(ctx, settingMsg, "info");
             }),
-          }),
+            notifyFailure(ctx, "Error updating heartbeat mode"),
+          ),
         );
-
-        if (result._tag === "error") {
-          notifyUI(ctx, result.message, "error");
-          return;
-        }
-
-        if (parsed.warning) {
-          notifyUI(ctx, parsed.warning, "warning");
-        }
-
-        // Persist-and-warn: the setting is saved above; if the target soul is
-        // below the Level-3 content gate, tell the user it won't fire until then.
-        const levelNotice =
-          result.level === undefined ? undefined : heartbeatLevelNotice(parsed.mode, result.level);
-        if (levelNotice) {
-          notifyUI(ctx, levelNotice, "warning");
-        }
-
-        // Rationale [3] → git notes docs-code-rationale: docs/rationale/commands.md
-        const settingMsg =
-          parsed.mode === "off"
-            ? "Heartbeat reminders disabled."
-            : levelNotice
-              ? `Heartbeat mode set to ${parsed.mode}.`
-              : `Heartbeat mode set to ${parsed.mode}. Takes effect on the next turn.`;
-        notifyUI(ctx, settingMsg, "info");
         return;
       }
 
       if (parsed.action === "deactivate") {
-        const deactivateSoulPipeline = Effect.gen(function* () {
-          const persistence = yield* ActiveSoulPersistence;
-          return yield* persistence.clear();
-        });
-
-        const result = await runtime.runPromise(
-          Effect.matchCause(deactivateSoulPipeline, {
-            onSuccess: () => ({ _tag: "success" as const }),
-            onFailure: (cause) => ({
-              _tag: "error" as const,
-              message: `Error deactivating soul: ${describeCause(cause)}`,
-            }),
-          }),
+        await runtime.runPromise(
+          session.deactivate.pipe(
+            Effect.map(() =>
+              notifyUI(ctx, "Soul deactivated. No soul will auto-load in future sessions.", "info"),
+            ),
+            notifyFailure(ctx, "Error deactivating soul"),
+          ),
         );
-
-        if (result._tag === "error") {
-          notifyUI(ctx, result.message, "error");
-          return;
-        }
-
-        notifyUI(ctx, "Soul deactivated. No soul will auto-load in future sessions.", "info");
         return;
       }
 
@@ -339,45 +302,21 @@ export function registerSoulCommand(
       }
 
       // Activate
-      const result = await runtime.runPromise(
-        Effect.matchCause(activateSoulPipeline(parsed.soulName, parsed.level), {
-          onSuccess: ({ manifest, systemPrompt }) => ({
-            _tag: "success" as const,
-            manifest,
-            systemPrompt,
+      await runtime.runPromise(
+        session.activate(parsed.soulName, parsed.level).pipe(
+          Effect.map(({ level, manifest: { displayName, deprecated, supersededBy } }) => {
+            notifyUI(
+              ctx,
+              `Now using soul: ${displayName} (level ${level}). This soul will auto-load in future sessions.`,
+              "info",
+            );
+            if (deprecated) {
+              const successor = supersededBy ? ` Use ${supersededBy} instead.` : "";
+              notifyUI(ctx, `This soul is deprecated.${successor}`, "warning");
+            }
           }),
-          onFailure: (cause) => ({
-            _tag: "error" as const,
-            message: `Error activating soul: ${describeCause(cause)}`,
-          }),
-        }),
-      );
-
-      if (result._tag === "error") {
-        notifyUI(ctx, result.message, "error");
-        return;
-      }
-
-      notifyUI(
-        ctx,
-        `Now using soul: ${result.manifest.displayName} (level ${parsed.level}). This soul will auto-load in future sessions.`,
-        "info",
-      );
-
-      pi.sendMessage(
-        {
-          customType: "soulspec",
-          content: result.systemPrompt,
-          display: false,
-          details: {
-            soul: result.manifest.name,
-            prompt: result.systemPrompt,
-            level: parsed.level,
-          },
-        },
-        {
-          deliverAs: "steer",
-        },
+          notifyFailure(ctx, "Error activating soul"),
+        ),
       );
     },
   });
@@ -394,6 +333,7 @@ export function registerSoulCommand(
 export function registerSoulInfoCommand(
   pi: ExtensionAPI,
   runtime: AppRuntime,
+  session: SoulSession,
   knownSouls: KnownSouls,
 ): void {
   pi.registerCommand("soul-info", {
@@ -404,59 +344,27 @@ export function registerSoulInfoCommand(
 
       const showFull = args.trim() === "--full" || args.trim() === "-f";
 
-      const describeSoulPipeline = Effect.gen(function* () {
-        const persistence = yield* ActiveSoulPersistence;
-        const loaded = yield* persistence.load();
-        if (loaded._tag === "None") {
-          return { _tag: "inactive" as const };
-        }
+      await runtime.runPromise(
+        session.current.pipe(
+          Effect.map((soul) => {
+            if (!soul) {
+              notifyUI(ctx, NO_ACTIVE_SOUL, "info");
+              return;
+            }
 
-        const active = loaded.value;
-        const loader = yield* SoulSpecLoader;
-        const soul = yield* loader.load(active.soul, active.level);
-        const systemPrompt = showFull ? buildSystemPrompt(soul.manifest, active.level) : null;
+            const { namePart, summary } = soulLineParts(soul);
 
-        return {
-          _tag: "active" as const,
-          soul,
-          level: active.level,
-          systemPrompt,
-        };
-      });
+            let msg = `Active soul: ${namePart}`;
+            if (summary) msg += `\n  ${summary}`;
+            msg += `\nPath: ${soul.path}`;
+            msg += `\nLevel: ${soul.level}`;
+            if (showFull) msg += `\n\n${soul.prompt}`;
 
-      const result = await runtime.runPromise(
-        Effect.matchCause(describeSoulPipeline, {
-          onSuccess: (data) => data,
-          onFailure: (cause) => ({
-            _tag: "error" as const,
-            message: `Error getting soul info: ${describeCause(cause)}`,
+            notifyUI(ctx, msg, "info");
           }),
-        }),
+          notifyFailure(ctx, "Error getting soul info"),
+        ),
       );
-
-      if (result._tag === "error") {
-        notifyUI(ctx, result.message, "error");
-        return;
-      }
-
-      if (result._tag === "inactive") {
-        notifyUI(ctx, "No active soul. Use /soul <name> to activate one.", "info");
-        return;
-      }
-
-      const { soul, level, systemPrompt } = result;
-      const { namePart, summary } = soulLineParts(soul);
-
-      let msg = `Active soul: ${namePart}`;
-      if (summary) msg += `\n  ${summary}`;
-      msg += `\nPath: ${soul.path}`;
-      msg += `\nLevel: ${level}`;
-
-      if (systemPrompt) {
-        msg += `\n\n${systemPrompt}`;
-      }
-
-      notifyUI(ctx, msg, "info");
     },
   });
 }
@@ -464,38 +372,6 @@ export function registerSoulInfoCommand(
 // ═══════════════════════════════════════════════════════════════════════════
 // Command: /soul-heartbeat
 // ═══════════════════════════════════════════════════════════════════════════
-
-export type SoulHeartbeatResult = Data.TaggedEnum<{
-  Send: { readonly content: string };
-  NoActiveSoul: {};
-  LevelTooLow: { readonly level: number };
-  NoHeartbeatContent: {};
-}>;
-export const SoulHeartbeatResult = Data.taggedEnum<SoulHeartbeatResult>();
-
-export function soulHeartbeatPipeline() {
-  return Effect.gen(function* () {
-    const persistence = yield* ActiveSoulPersistence;
-    const active = yield* persistence.load();
-    if (Option.isNone(active)) {
-      return SoulHeartbeatResult.NoActiveSoul();
-    }
-
-    const soul = active.value;
-    if (soul.level < 3) {
-      return SoulHeartbeatResult.LevelTooLow({ level: soul.level });
-    }
-
-    const loader = yield* SoulSpecLoader;
-    const { manifest } = yield* loader.load(soul.soul, soul.level);
-    const content = Option.fromNullishOr(manifest.heartbeatContent);
-    if (Option.isNone(content)) {
-      return SoulHeartbeatResult.NoHeartbeatContent();
-    }
-
-    return SoulHeartbeatResult.Send({ content: content.value });
-  });
-}
 
 /**
  * Register the `/soul-heartbeat` command.
@@ -506,6 +382,7 @@ export function soulHeartbeatPipeline() {
 export function registerSoulHeartbeatCommand(
   pi: ExtensionAPI,
   runtime: AppRuntime,
+  session: SoulSession,
   knownSouls: KnownSouls,
 ): void {
   pi.registerCommand("soul-heartbeat", {
@@ -514,41 +391,35 @@ export function registerSoulHeartbeatCommand(
     handler: async (_args: string, ctx: ExtensionCommandContext) => {
       await runtime.runPromise(scanSouls(knownSouls));
 
-      const result = await runtime.runPromise(
-        Effect.matchCause(soulHeartbeatPipeline(), {
-          onSuccess: (data) => data,
-          onFailure: (cause) =>
-            ({
-              _tag: "Error" as const,
-              message: `Error running manual heartbeat: ${describeCause(cause)}`,
-            }) as const,
-        }),
+      await runtime.runPromise(
+        session.current.pipe(
+          Effect.map((soul) => {
+            if (!soul) {
+              notifyUI(ctx, NO_ACTIVE_SOUL, "info");
+              return;
+            }
+
+            const { level, manifest } = soul;
+            if (level < 3) {
+              notifyUI(
+                ctx,
+                `Heartbeat content loads at Level 3; the active soul is at Level ${level}. Re-activate with /soul <name> --level 3 to enable it.`,
+                "info",
+              );
+              return;
+            }
+
+            if (!manifest.heartbeatContent) {
+              notifyUI(ctx, "This soul has no heartbeat content.", "info");
+              return;
+            }
+
+            pi.sendMessage(heartbeatMessage(manifest.heartbeatContent));
+            notifyUI(ctx, "Heartbeat sent. The active soul has been re-grounded.", "info");
+          }),
+          notifyFailure(ctx, "Error running manual heartbeat"),
+        ),
       );
-
-      if (result._tag === "Error") {
-        notifyUI(ctx, result.message, "error");
-        return;
-      }
-
-      SoulHeartbeatResult.$match(result, {
-        NoActiveSoul: () =>
-          notifyUI(ctx, "No active soul. Use /soul <name> to activate one.", "info"),
-        LevelTooLow: ({ level }) =>
-          notifyUI(
-            ctx,
-            `Heartbeat content loads at Level 3; the active soul is at Level ${level}. Re-activate with /soul <name> --level 3 to enable it.`,
-            "info",
-          ),
-        NoHeartbeatContent: () => notifyUI(ctx, "This soul has no heartbeat content.", "info"),
-        Send: ({ content }) => {
-          pi.sendMessage({
-            customType: "soul-heartbeat-reminder",
-            content: renderHeartbeatNotice(content),
-            display: false,
-          });
-          notifyUI(ctx, "Heartbeat sent. The active soul has been re-grounded.", "info");
-        },
-      });
     },
   });
 }

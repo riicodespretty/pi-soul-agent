@@ -18,7 +18,7 @@ export class ActiveSoulPersistence extends Context.Service<ActiveSoulPersistence
     make: Effect.gen(function* () {
       const fs = yield* FileSystem;
 
-      const save = (soulName: string, level: number, heartbeatMode?: HeartbeatMode) =>
+      const save = (soul: string, level: number, heartbeatMode: HeartbeatMode) =>
         Effect.gen(function* () {
           const path = yield* Path;
           const filePath = yield* expandHome(ACTIVE_SOUL_PATH);
@@ -27,12 +27,7 @@ export class ActiveSoulPersistence extends Context.Service<ActiveSoulPersistence
             .makeDirectory(path.dirname(filePath), { recursive: true })
             .pipe(Effect.catch(() => Effect.void));
 
-          const data: ActiveSoul = {
-            soul: soulName,
-            level,
-            updatedAt: Date.now(),
-            heartbeatMode: heartbeatMode ?? "lite",
-          };
+          const data: ActiveSoul = { soul, level, updatedAt: Date.now(), heartbeatMode };
           yield* fs.writeFileString(filePath, JSON.stringify(data, null, 2));
         }).pipe(
           Effect.catch((cause) =>
@@ -59,31 +54,14 @@ export class ActiveSoulPersistence extends Context.Service<ActiveSoulPersistence
         Effect.gen(function* () {
           const filePath = yield* expandHome(ACTIVE_SOUL_PATH);
 
-          yield* fs.remove(filePath);
+          yield* fs.remove(filePath, { force: true });
         }).pipe(
           Effect.catch((cause) =>
             Effect.fail(persistenceError("Failed to clear active soul", cause)),
           ),
         );
 
-      const updateHeartbeatMode = (mode: HeartbeatMode) =>
-        Effect.gen(function* () {
-          const current = yield* load();
-          if (Option.isNone(current)) {
-            return yield* Effect.fail(persistenceError("No active soul to update heartbeat mode"));
-          }
-
-          const existing = current.value;
-          const data: ActiveSoul = { ...existing, heartbeatMode: mode, updatedAt: Date.now() };
-          const filePath = yield* expandHome(ACTIVE_SOUL_PATH);
-          yield* fs.writeFileString(filePath, JSON.stringify(data, null, 2));
-        }).pipe(
-          Effect.catch((cause) =>
-            Effect.fail(persistenceError("Failed to update heartbeat mode", cause)),
-          ),
-        );
-
-      return { save, load, clear, updateHeartbeatMode } as const;
+      return { save, load, clear } as const;
     }).pipe(
       Effect.catchDefect((defect) =>
         Effect.gen(function* () {

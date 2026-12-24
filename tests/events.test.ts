@@ -1,184 +1,103 @@
+import fs from "node:fs";
 import { describe, it, expect } from "@effect/vitest";
-import { MutableRef } from "effect";
-import { beforeEach, onTestFinished, vi } from "vitest";
-import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
-import { registerBeforeAgentStartHandler, registerSessionStartHandler } from "../src/events";
-import type { AppRuntime } from "../src/runtime";
-import type { HeartbeatMode } from "../src/types";
+import { onTestFinished, vi } from "vitest";
+import piSoulAgent from "../.pi/extensions/soul";
 import { createFakeHost } from "./fake-host";
-import { createTestRuntime, stubFolders } from "./helpers";
+import { stubFolders } from "./helpers";
 
-type Handler = (event: unknown, ctx: unknown) => Promise<void> | void;
+const ACTIVE_SOUL = "~/.pi/agent/.active-soul.json";
+const MANIFEST = "~/.openclaw/souls/clawsouls/zen/soul.json";
+const zen = {
+  [MANIFEST]:
+    '{ "displayName": "Zen", "files": { "soul": "SOUL.md", "identity": "IDENTITY.md", "heartbeat": "HEARTBEAT.md" } }',
+  "~/.openclaw/souls/clawsouls/zen/SOUL.md": "Be brief.",
+  "~/.openclaw/souls/clawsouls/zen/IDENTITY.md": "I am Zen.",
+  "~/.openclaw/souls/clawsouls/zen/HEARTBEAT.md": "Breathe.",
+};
+const zenIsSaved = {
+  ...zen,
+  [ACTIVE_SOUL]: '{ "soul": "zen", "level": 2, "updatedAt": 1 }',
+};
+const zenBeatsEveryTurn = {
+  ...zen,
+  [ACTIVE_SOUL]: '{ "soul": "zen", "level": 3, "updatedAt": 1, "heartbeatMode": 1 }',
+};
+const coder = {
+  "souls/coder/soul.json": '{ "files": { "soul": "SOUL.md" } }',
+  "souls/coder/SOUL.md": "Write code.",
+};
+const zenPrompt = "\n\n── Personality\n\nBe brief.\n\n── Identity\n\nI am Zen.";
+const coderPrompt = "\n\n── Personality\n\nWrite code.";
 
-interface SentMessage {
-  customType?: string;
-  content?: string;
-  display?: boolean;
-}
+/** A session with the extension, over new folders that hold only `files`. */
+const startHost = (files: Record<string, string>) => {
+  const at = stubFolders(files);
+  const host = createFakeHost();
+  piSoulAgent(host.pi);
+  return { at, host };
+};
 
-type RegisterHeartbeat = (pi: ExtensionAPI, runtime: AppRuntime) => void;
+const turnWith = (toolResults: { toolName: string; isError: boolean }[], stopReason = "stop") => ({
+  turnIndex: 0,
+  message: { role: "assistant", stopReason },
+  toolResults,
+});
+const toolTurn = turnWith([{ toolName: "read", isError: false }]);
+const lastTurn = turnWith([]);
 
-let registerHeartbeatReminderHandler: RegisterHeartbeat;
-
-beforeEach(async () => {
-  vi.resetModules();
-  const mod = await import("../src/events");
-  registerHeartbeatReminderHandler = mod.registerHeartbeatReminderHandler;
+const heartbeat = {
+  customType: "soul-heartbeat-reminder",
+  content:
+    "<system-notice>\nSoul heartbeat grounding — active soul's HEARTBEAT.md:\n\nBreathe.\n</system-notice>",
+  display: false,
+};
+const coderMessage = expect.objectContaining({
+  customType: "soulspec",
+  details: { soul: "coder", level: 2, prompt: coderPrompt },
 });
 
-interface SoulState {
-  soul: string;
-  updatedAt: number;
-  level: number;
-  mode: HeartbeatMode;
-}
-
-function resultFor(s: SoulState | null) {
-  if (s === null) {
-    return { _tag: "success" as const, present: false as const, active: false as const };
-  }
-  const identity = `${s.soul}@${s.updatedAt}`;
-  const fireable = s.mode !== "off" && s.level >= 3;
-  return {
-    _tag: "success" as const,
-    present: true as const,
-    active: fireable,
-    identity,
-    mode: s.mode,
-    content: fireable ? "HB" : null,
-  };
-}
-
 /**
- * Register the real handler with fakes, drive `turns` turn_end events feeding the
- * per-turn soul state, and record which turns emitted a heartbeat. Boundary casts
- * (`as unknown as T`) hand the closure minimal fakes satisfying only the members
- * it touches (pi.on / pi.sendMessage ; runtime.runPromise).
+ * Runs `turns` turns that call a tool. Before a turn it runs the `/soul` commands that `commands`
+ * has for its number. Returns the heartbeats, and the turns that sent them.
  */
-async function drive(
-  turns: number,
-  stateAt: (turn: number) => SoulState | null,
-): Promise<{ firedAt: number[]; sent: SentMessage[] }> {
-  const handlers: Record<string, Handler[]> = {};
-  const sent: SentMessage[] = [];
-  let current: SoulState | null = null;
-
-  const fakePi = {
-    on(event: string, handler: Handler) {
-      (handlers[event] ??= []).push(handler);
-    },
-    sendMessage(msg: SentMessage) {
-      sent.push(msg);
-    },
-  };
-
-  const fakeRuntime = {
-    // Ignore the passed Effect; return the controlled final result for the turn
-    // currently being driven.
-    runPromise(_effect: unknown) {
-      return Promise.resolve(resultFor(current));
-    },
-  };
-
-  registerHeartbeatReminderHandler(
-    fakePi as unknown as ExtensionAPI,
-    fakeRuntime as unknown as AppRuntime,
-  );
-
-  const ctx = { hasUI: false };
-  const turnEnd = handlers["turn_end"] ?? [];
+async function drive(turns: number, commands: Record<number, string[]>) {
+  const { host } = startHost(zen);
   const firedAt: number[] = [];
-  for (let t = 1; t <= turns; t++) {
-    current = stateAt(t);
-    const before = sent.length;
-    for (const h of turnEnd) await h({}, ctx);
-    if (sent.length > before) firedAt.push(t);
+  const heartbeats = [];
+  for (let turn = 1; turn <= turns; turn++) {
+    for (const args of commands[turn] ?? []) await host.run("soul", args);
+    const { length } = host.sent;
+    await host.emit("turn_end", toolTurn);
+    for (const { message } of host.sent.slice(length)) {
+      if (message.customType !== "soul-heartbeat-reminder") continue;
+      firedAt.push(turn);
+      heartbeats.push(message);
+    }
   }
-
-  return { firedAt, sent };
+  return { firedAt, sent: heartbeats };
 }
 
-/**
- * Drive TWO handler closures that SHARE the module-level _heartbeatCoordinator
- * (it is module-scoped, so both registrations see the same object). Both see the
- * same active soul (shared persistence in reality) and reach the same
- * activation-anchored beat together. Exercises the dedup: exactly one send per
- * beat, keyed on identity+count rather than a session-absolute turn.
- */
-async function driveSiblings(turns: number): Promise<{ firedAt: number[]; totalSends: number }> {
-  const sent: SentMessage[] = [];
-  const turnEndA: Handler[] = [];
-  const turnEndB: Handler[] = [];
-
-  const makePi = (bucket: Handler[]) => ({
-    on(event: string, handler: Handler) {
-      if (event === "turn_end") bucket.push(handler);
-    },
-    sendMessage(msg: SentMessage) {
-      sent.push(msg);
-    },
-  });
-
-  const soul: SoulState = { soul: "zen", updatedAt: 100, level: 3, mode: "lite" };
-  const makeRuntime = () => ({
-    runPromise(_effect: unknown) {
-      return Promise.resolve(resultFor(soul));
-    },
-  });
-
-  // A and B both register at module load; both share the coordinator.
-  registerHeartbeatReminderHandler(
-    makePi(turnEndA) as unknown as ExtensionAPI,
-    makeRuntime() as unknown as AppRuntime,
-  );
-  registerHeartbeatReminderHandler(
-    makePi(turnEndB) as unknown as ExtensionAPI,
-    makeRuntime() as unknown as AppRuntime,
-  );
-
-  const ctx = { hasUI: false };
-  const firedAt: number[] = [];
-  for (let t = 1; t <= turns; t++) {
-    const before = sent.length;
-    for (const h of turnEndA) await h({}, ctx);
-    for (const h of turnEndB) await h({}, ctx);
-    if (sent.length > before) firedAt.push(t);
-  }
-  return { firedAt, totalSends: sent.length };
-}
-
-describe("registerHeartbeatReminderHandler — activation-anchored scheduler", () => {
+describe("heartbeats — activation-anchored scheduler", () => {
   it("fires lite exactly 6 turns AFTER a mid-session activation, not the activation turn", async () => {
-    // Rationale [3] → git notes docs-code-rationale: docs/rationale/events.test.md
-    const soul: SoulState = { soul: "zen", updatedAt: 100, level: 3, mode: "lite" };
-    const { firedAt, sent } = await drive(15, (t) => (t >= 7 ? soul : null));
+    const { firedAt, sent } = await drive(15, { 7: ["zen --level 3"] });
     expect(firedAt).toEqual([13]);
-    expect(sent).toHaveLength(1);
-    expect(sent[0].display).toBe(false);
-    expect(sent[0].customType).toBe("soul-heartbeat-reminder");
-    expect(sent[0].content).toContain("<system-notice>");
-    expect(sent[0].content).toContain("Soul heartbeat grounding");
+    expect(sent).toEqual([heartbeat]);
   });
 
   it("still fires when a soul activates well past the old turn-6 wedge point (issue #1 cannot recur)", async () => {
-    // Rationale [4] → git notes docs-code-rationale: docs/rationale/events.test.md
-    const soul: SoulState = { soul: "zen", updatedAt: 100, level: 3, mode: "lite" };
-    const { firedAt } = await drive(20, (t) => (t >= 10 ? soul : null));
+    const { firedAt } = await drive(20, { 10: ["zen --level 3"] });
     expect(firedAt).toEqual([16]);
   });
 
   it("fires lite on cadence when active from the first turn (control)", async () => {
     // Active from turn 1: turn 1 is the activation anchor (count 0, no fire),
     // then a beat every 6 → turns 7 and 13.
-    const soul: SoulState = { soul: "zen", updatedAt: 100, level: 3, mode: "lite" };
-    const { firedAt } = await drive(15, () => soul);
+    const { firedAt } = await drive(15, { 1: ["zen --level 3"] });
     expect(firedAt).toEqual([7, 13]);
   });
 
   it("fires full as a ramp-then-plateau anchored to activation (control)", async () => {
-    // Rationale [5] → git notes docs-code-rationale: docs/rationale/events.test.md
-    const soul: SoulState = { soul: "zen", updatedAt: 100, level: 3, mode: "full" };
-    const { firedAt } = await drive(217, () => soul);
+    const { firedAt } = await drive(217, { 1: ["zen --level 3", "--heartbeat full"] });
     expect(firedAt).toEqual([7, 19, 37, 109, 217]);
     // Ramp gaps taper (12, 18, 72) then the schedule PLATEAUS: the 5th fire lands
     // a constant 108 turns after the 4th, and holds there thereafter.
@@ -187,65 +106,52 @@ describe("registerHeartbeatReminderHandler — activation-anchored scheduler", (
   });
 
   it("re-anchors and restarts the schedule when the active-soul identity changes", async () => {
-    // Rationale [6] → git notes docs-code-rationale: docs/rationale/events.test.md
-    const x: SoulState = { soul: "zen", updatedAt: 100, level: 3, mode: "lite" };
-    const y: SoulState = { soul: "zen", updatedAt: 200, level: 3, mode: "lite" };
-    const { firedAt } = await drive(15, (t) => (t >= 8 ? y : x));
+    const { firedAt } = await drive(15, { 1: ["zen --level 3"], 8: ["zen --level 3"] });
     expect(firedAt).toEqual([7, 14]);
   });
 
   it("fires a custom integer mode N every N turns from activation", async () => {
-    const soul: SoulState = { soul: "zen", updatedAt: 100, level: 3, mode: 4 };
-    const { firedAt, sent } = await drive(15, () => soul);
+    const { firedAt, sent } = await drive(15, { 1: ["zen --level 3", "--heartbeat 4"] });
     expect(firedAt).toEqual([5, 9, 13]);
-    expect(sent[0].display).toBe(false);
-    expect(sent[0].customType).toBe("soul-heartbeat-reminder");
-    expect(sent[0].content).toContain("<system-notice>");
+    expect(sent).toEqual([heartbeat, heartbeat, heartbeat]);
   });
   it("anchors a custom integer mode to a mid-session activation", async () => {
     // Custom N=3 activates at turn 5. The activation turn (5) is count 0 and does
     // NOT fire; the schedule restarts and beats land every 3 → turns 8, 11, 14.
-    const soul: SoulState = { soul: "zen", updatedAt: 100, level: 3, mode: 3 };
-    const { firedAt } = await drive(15, (t) => (t >= 5 ? soul : null));
+    const { firedAt } = await drive(15, { 5: ["zen --level 3", "--heartbeat 3"] });
     expect(firedAt).toEqual([8, 11, 14]);
   });
 
-  it("does not double-send across sibling closures sharing the coordinator", async () => {
-    // Rationale [8] → git notes docs-code-rationale: docs/rationale/events.test.md
-    const { firedAt, totalSends } = await driveSiblings(8);
-    expect(firedAt).toEqual([7]);
-    expect(totalSends).toBe(1);
+  it("sends the same beat in two sessions of one process, also after a compaction in one of them", async () => {
+    const { host: one } = startHost(zenBeatsEveryTurn);
+    const two = createFakeHost();
+    piSoulAgent(two.pi);
+    const beats = [one, two].map(({ sent }) => sent);
+    for (const host of [one, two]) {
+      await host.prompt();
+      await host.emit("turn_end", toolTurn);
+      await host.emit("turn_end", toolTurn);
+    }
+    expect(beats.map(({ length }) => length)).toEqual([1, 1]);
+
+    one.branch.addCompaction();
+    await one.emit("session_compact");
+    for (const host of [one, two]) await host.emit("turn_end", toolTurn);
+
+    expect(beats.map(({ length }) => length)).toEqual([2, 2]);
   });
 });
 
-const zen = {
-  "~/.openclaw/souls/clawsouls/zen/soul.json":
-    '{ "displayName": "Zen", "files": { "soul": "SOUL.md", "identity": "IDENTITY.md" } }',
-  "~/.openclaw/souls/clawsouls/zen/SOUL.md": "Be brief.",
-  "~/.openclaw/souls/clawsouls/zen/IDENTITY.md": "I am Zen.",
-};
-const zenIsSaved = {
-  ...zen,
-  "~/.pi/agent/.active-soul.json": '{ "soul": "zen", "level": 2, "updatedAt": 1 }',
-};
-
-describe("registerSessionStartHandler", () => {
-  const startHost = (files: Record<string, string>) => {
-    stubFolders(files);
-    const { logger, runtime } = createTestRuntime();
-    const host = createFakeHost();
-    registerSessionStartHandler(host.pi, runtime, MutableRef.make([]));
-    return { host, logger };
-  };
+describe("the start of a session", () => {
   const autoLoaded = { message: "Soul auto-loaded: Zen", level: "info" };
 
   it("shows that the saved soul is loaded when a session starts, and logs nothing about missing folders", async () => {
-    const { host, logger } = startHost(zenIsSaved);
+    const { host } = startHost(zenIsSaved);
 
     await host.emit("session_start");
 
     expect(host.notices).toEqual([autoLoaded]);
-    expect(logger.warn).not.toHaveBeenCalled();
+    expect(host.logger.warn).not.toHaveBeenCalled();
   });
 
   it("shows it again when the user switches to a new session, and not on resume or fork", async () => {
@@ -271,10 +177,7 @@ describe("registerSessionStartHandler", () => {
   });
 
   it("shows why the saved soul cannot be loaded", async () => {
-    const { host } = startHost({
-      ...zenIsSaved,
-      "~/.openclaw/souls/clawsouls/zen/soul.json": "{ not json",
-    });
+    const { host } = startHost({ ...zenIsSaved, [MANIFEST]: "{ not json" });
 
     await host.emit("session_start");
 
@@ -304,12 +207,12 @@ describe("registerSessionStartHandler", () => {
   it("loads the saved soul when a search folder cannot be read, and logs that to the host", async () => {
     const consoleLog = vi.spyOn(console, "log").mockImplementation(() => {});
     onTestFinished(() => consoleLog.mockRestore());
-    const { host, logger } = startHost({ ...zenIsSaved, "~/.pi/agent/souls": "not a folder" });
+    const { host } = startHost({ ...zenIsSaved, "~/.pi/agent/souls": "not a folder" });
 
     await host.emit("session_start");
 
     expect(host.notices).toEqual([autoLoaded]);
-    expect(logger.warn).toHaveBeenCalledWith(
+    expect(host.logger.warn).toHaveBeenCalledWith(
       expect.stringMatching(/Failed to read .*\/\.pi\/agent\/souls: BadResource/),
       {},
     );
@@ -317,37 +220,193 @@ describe("registerSessionStartHandler", () => {
   });
 });
 
-describe("registerBeforeAgentStartHandler", () => {
-  const prompt = { reason: "prompt", prompt: "hi" };
-
+describe("before_agent_start", () => {
   it("adds the soul as a block of its own after the blocks of the host", async () => {
-    stubFolders(zenIsSaved);
-    const host = createFakeHost();
-    registerBeforeAgentStartHandler(host.pi, createTestRuntime().runtime);
+    const { host } = startHost(zenIsSaved);
     const systemPrompt = ["You are a coding agent.", "Follow the rules."];
 
-    const results = await host.emit("before_agent_start", { ...prompt, systemPrompt });
+    const result = await host.prompt(systemPrompt);
 
-    expect(results).toEqual([
-      {
-        systemPrompt: [
-          "You are a coding agent.",
-          "Follow the rules.",
-          "\n\n── Personality\n\nBe brief.\n\n── Identity\n\nI am Zen.",
-        ],
-      },
-    ]);
+    expect(result).toEqual({
+      systemPrompt: ["You are a coding agent.", "Follow the rules.", zenPrompt],
+    });
     expect(systemPrompt).toEqual(["You are a coding agent.", "Follow the rules."]);
   });
 
   it("leaves the system prompt alone without a soul", async () => {
-    stubFolders(zen);
-    const host = createFakeHost();
-    registerBeforeAgentStartHandler(host.pi, createTestRuntime().runtime);
+    const { host } = startHost(zen);
 
-    const results = await host.emit("before_agent_start", { ...prompt, systemPrompt: ["A", "B"] });
-
-    expect(results).toEqual([undefined]);
+    expect(await host.prompt(["A", "B"])).toBeUndefined();
     expect(host.notices).toEqual([]);
+  });
+
+  it("adds the same block after /soul, and the new soul as a message", async () => {
+    const { host } = startHost({ ...zenIsSaved, ...coder });
+    await host.prompt(["A"]);
+
+    await host.run("soul", "coder");
+
+    expect(await host.prompt(["B", "C"])).toEqual({
+      systemPrompt: ["B", "C", zenPrompt],
+      message: coderMessage,
+    });
+    expect(await host.prompt(["A"])).toEqual({ systemPrompt: ["A", zenPrompt] });
+  });
+
+  it("returns only a message when the conversation began without a soul", async () => {
+    const { host } = startHost(coder);
+    await host.prompt();
+
+    await host.run("soul", "coder");
+
+    expect(await host.prompt()).toEqual({ message: coderMessage });
+    expect(await host.prompt()).toBeUndefined();
+  });
+
+  it("answers a revive with nothing, and a later prompt still takes the current soul", async () => {
+    const { host } = startHost({ ...zenIsSaved, ...coder });
+    const revive = { reason: "revive", prompt: "", systemPrompt: ["A"] };
+
+    expect(await host.emit("before_agent_start", revive)).toEqual([undefined]);
+    await host.run("soul", "coder");
+
+    expect(await host.prompt(["A"])).toEqual({ systemPrompt: ["A", coderPrompt] });
+    expect(await host.emit("before_agent_start", revive)).toEqual([undefined]);
+  });
+
+  it("shows why the soul cannot be loaded, and adds it to the next prompt when it can", async () => {
+    const { at, host } = startHost({ ...zenIsSaved, [MANIFEST]: "{ not json" });
+
+    expect(await host.prompt(["A"])).toBeUndefined();
+    expect(host.notices).toEqual([
+      {
+        message: expect.stringMatching(
+          /^Error injecting soul prompt: SoulLoadError: Failed to parse .*\/zen\/soul\.json: .*JSON/,
+        ),
+        level: "error",
+      },
+    ]);
+
+    fs.writeFileSync(at(MANIFEST), zen[MANIFEST]);
+    expect(await host.prompt(["A"])).toEqual({ systemPrompt: ["A", zenPrompt] });
+  });
+
+  it("keeps the block in a fork, and takes the current soul after /clear, /new or a resume", async () => {
+    const { host } = startHost({ ...zenIsSaved, ...coder });
+    await host.prompt(["A"]);
+    await host.run("soul", "coder");
+
+    await host.emit("session_switch", { reason: "fork" });
+    expect(await host.prompt(["A"])).toEqual({
+      systemPrompt: ["A", zenPrompt],
+      message: coderMessage,
+    });
+
+    host.branch.add({ type: "reset_boundary" });
+    await host.emit("session_clear");
+    expect(await host.prompt(["A"])).toEqual({ systemPrompt: ["A", coderPrompt] });
+
+    await host.run("soul", "zen");
+    await host.emit("session_switch", { reason: "new" });
+    host.branch.entries.length = 0;
+    expect(await host.prompt(["A"])).toEqual({ systemPrompt: ["A", zenPrompt] });
+
+    await host.run("soul", "coder");
+    await host.emit("session_switch", { reason: "resume" });
+    expect(await host.prompt(["A"])).toEqual({ systemPrompt: ["A", coderPrompt] });
+  });
+});
+
+describe("turn_end", () => {
+  it("sends a heartbeat before the handler returns, because OMP does not wait for it", async () => {
+    const { host } = startHost(zenBeatsEveryTurn);
+    await host.prompt();
+    await host.emit("turn_end", toolTurn);
+    expect(host.sent).toEqual([]);
+
+    const handled = host.emit("turn_end", toolTurn);
+
+    expect(host.sent).toEqual([{ message: heartbeat, options: { deliverAs: "aside" } }]);
+    await handled;
+  });
+
+  it("sends a changed soul after the running tool", async () => {
+    const { host } = startHost({ ...zenIsSaved, ...coder });
+    await host.prompt();
+    await host.run("soul", "coder");
+    expect(host.sent).toEqual([]);
+
+    await host.emit("turn_end", toolTurn);
+    await host.emit("turn_end", toolTurn);
+
+    expect(host.sent).toEqual([{ message: coderMessage, options: { deliverAs: "aside" } }]);
+  });
+
+  it.each<{ end: string; toolResults: typeof toolTurn.toolResults; stopReason?: string }>([
+    { end: "without a tool call", toolResults: [] },
+    { end: "with a successful yield", toolResults: [{ toolName: "yield", isError: false }] },
+    {
+      end: "with a yield next to another tool",
+      toolResults: [
+        { toolName: "read", isError: false },
+        { toolName: "yield", isError: false },
+      ],
+    },
+    ...["error", "aborted", "length"].map((stopReason) => ({
+      end: `as "${stopReason}" in a tool call`,
+      toolResults: [{ toolName: "read", isError: true }],
+      stopReason,
+    })),
+  ])(
+    "sends nothing when the answer ends $end, and the next prompt has the heartbeat",
+    async ({ toolResults, stopReason }) => {
+      const { host } = startHost(zenBeatsEveryTurn);
+      await host.prompt();
+      await host.emit("turn_end", toolTurn);
+
+      await host.emit("turn_end", turnWith(toolResults, stopReason));
+
+      expect(host.sent).toEqual([]);
+      expect(await host.prompt()).toMatchObject({ message: heartbeat });
+    },
+  );
+
+  it.each([{ toolName: "yield" }, { toolName: "read" }])(
+    "sends the heartbeat after a failed $toolName, because the run goes on",
+    async ({ toolName }) => {
+      const { host } = startHost(zenBeatsEveryTurn);
+      await host.prompt();
+      await host.emit("turn_end", toolTurn);
+
+      await host.emit("turn_end", turnWith([{ toolName, isError: true }], "toolUse"));
+
+      expect(host.sent).toEqual([{ message: heartbeat, options: { deliverAs: "aside" } }]);
+    },
+  );
+});
+
+describe("session_compact", () => {
+  it("sends a changed soul again as a steer, only until the model has answered the prompt", async () => {
+    const { host } = startHost({ ...zenIsSaved, ...coder });
+    const steer = { message: coderMessage, options: { deliverAs: "steer" } };
+    const compact = async () => {
+      host.branch.addCompaction();
+      await host.emit("session_compact");
+    };
+    await host.prompt();
+    await host.emit("turn_end", lastTurn);
+    await host.run("soul", "coder");
+    expect(await host.prompt()).toMatchObject({ message: coderMessage });
+
+    await compact();
+    expect(host.sent).toEqual([steer]);
+    await host.emit("turn_end", turnWith([], "error"));
+    await compact();
+    expect(host.sent).toEqual([steer, steer]);
+
+    await host.emit("turn_end", lastTurn);
+    await compact();
+    expect(host.sent).toEqual([steer, steer]);
+    expect(await host.prompt(["A"])).toEqual({ systemPrompt: ["A", coderPrompt] });
   });
 });
