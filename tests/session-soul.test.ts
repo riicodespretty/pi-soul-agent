@@ -73,6 +73,12 @@ class TestSession {
     return this.#endTurn({ isAnswer: true, runGoesOn: true });
   }
 
+  /** The same, up to the moment when OMP has queued the message and not yet stored it. */
+  async queueingTurn() {
+    const turn = { isAnswer: true, runGoesOn: true };
+    return nameOf(await this.#runtime.runPromise(this.#session.endTurn(turn, this.branch)));
+  }
+
   lastTurn() {
     return this.#endTurn({ isAnswer: true, runGoesOn: false });
   }
@@ -375,6 +381,27 @@ describe("a changed soul", () => {
     expect(await session.toolTurn()).toBeUndefined();
   });
 
+  it("does not go with a message of the user while OMP has it in the queue", async () => {
+    const { session } = await startWithA();
+    await session.activate("b");
+    expect(await session.queueingTurn()).toBe("soul b");
+
+    expect(await session.prompt()).toEqual({ head: "a" });
+
+    await session.activate("a");
+    expect(await session.prompt()).toEqual({ head: "a", message: "soul a" });
+  });
+
+  it("goes with the next prompt when the history has moved on without the queued message", async () => {
+    const { session } = await startWithA();
+    await session.activate("b");
+    expect(await session.queueingTurn()).toBe("soul b");
+
+    session.branch.add({ type: "custom", customType: "other" });
+
+    expect(await session.prompt()).toEqual({ head: "a", message: "soul b" });
+  });
+
   it("waits for the next prompt when the run is over", async () => {
     const { session } = await startWithA();
     await session.activate("b");
@@ -490,6 +517,14 @@ describe("a compaction after the soul has changed", () => {
     expect(await session.failedTurn()).toBeUndefined();
     expect(await session.compact()).toBe("soul b");
     expect(await session.toolTurn()).toBeUndefined();
+  });
+
+  it("does not send it while it still goes with the prompt", async () => {
+    const { session } = await startWithA();
+    await session.activate("b");
+    expect(await session.prompt({ isDropped: true })).toEqual({ head: "a", message: "soul b" });
+
+    expect(await session.compact()).toBeUndefined();
   });
 
   it("sends it again after the next tool when the prompt has an answer", async () => {

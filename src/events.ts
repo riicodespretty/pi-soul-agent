@@ -90,10 +90,11 @@ export function registerTurnEndHandler(
     const isAnswer = stopReason !== "error";
     // NOTE: a cut or failed answer has results for its tool calls too, but OMP has run none of them.
     const hasRunTools = stopReason === "toolUse" || stopReason === "stop";
-    const hasYielded = toolResults.some(
-      ({ toolName, isError }) => toolName === "yield" && !isError,
+    // NOTE: OMP does not say here that a run was stopped, but a tool that it cuts off has failed.
+    const mayHaveStopped = toolResults.some(
+      ({ toolName, isError }) => isError || toolName === "yield",
     );
-    const runGoesOn = hasRunTools && toolResults.length > 0 && !hasYielded;
+    const runGoesOn = hasRunTools && toolResults.length > 0 && !mayHaveStopped;
 
     return runtime.runPromise(
       // NOTE: OMP does not wait for this handler, and a late message starts one more model call.

@@ -371,15 +371,18 @@ describe("turn_end", () => {
     },
   );
 
-  it.each([{ toolName: "yield" }, { toolName: "read" }])(
-    "sends the heartbeat after a failed $toolName, because the run goes on",
+  it.each([{ toolName: "yield" }, { toolName: "bash" }])(
+    "holds the heartbeat back after a failed $toolName, because OMP may have stopped the run",
     async ({ toolName }) => {
       const { host } = startHost(zenBeatsEveryTurn);
       await host.prompt();
       await host.emit("turn_end", toolTurn);
+      const read = { toolName: "read", isError: false };
 
-      await host.emit("turn_end", turnWith([{ toolName, isError: true }], "toolUse"));
+      await host.emit("turn_end", turnWith([read, { toolName, isError: true }], "toolUse"));
+      expect(host.sent).toEqual([]);
 
+      await host.emit("turn_end", toolTurn);
       expect(host.sent).toEqual([{ message: heartbeat, options: { deliverAs: "aside" } }]);
     },
   );

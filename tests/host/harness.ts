@@ -342,6 +342,29 @@ async function commandsDuringTool(host: Host, ...commands: string[]) {
 }
 
 /**
+ * Does what `/fork` does while a tool runs, after `command` if there is one. This starts no call,
+ * and the first call of the fork is `expected`.
+ */
+const forkDuringTool =
+  (heartbeatMode: HeartbeatMode, command: string | undefined, expected: string): Scenario =>
+  async (open) => {
+    const host = await open({ soul: "a", heartbeatMode, inFile: true });
+    await host.prompt("one");
+    host.plan(gatedTool().step);
+    const stopped = await host.during(async () => {
+      const toolStart = host.nextTool();
+      const run = host.session.prompt("two");
+      await toolStart;
+      if (command) await host.session.prompt(command);
+      await host.session.abort();
+      await host.session.fork();
+      await run;
+    });
+    const forked = await host.prompt("three");
+    assert.deepEqual({ stopped, forked }, { stopped: ["A"], forked: [expected] });
+  };
+
+/**
  * A prompt whose answers are `steps` leads to `calls` when every turn has a beat, and to as many
  * calls without heartbeats.
  */
@@ -603,6 +626,9 @@ const scenarios = {
     assert.deepEqual({ stopped, next }, { stopped: ["A"], next: ["A+hbA"] });
   },
 
+  "a fork during a tool on a beat turn starts no call": forkDuringTool(1, undefined, "A+hbA"),
+  "a fork during a tool after /soul b starts no call": forkDuringTool("off", "/soul soul-b", "A>B"),
+
   "a compaction before the first answer sends the soul message again, but only once": async (
     open,
   ) => {
@@ -618,6 +644,17 @@ const scenarios = {
       { before, compacted, next },
       { before: ["A>B", "A>B", "A>B"], compacted: ["|A>B"], next: ["A>B"] },
     );
+  },
+
+  "/soul b right before a prompt that compacts first sends one message": async (open) => {
+    const host = await open({ soul: "a" });
+    await host.prompt("one");
+    host.plan({ input: 20_000, words: 6000 }, { input: 58_000 });
+    for (const text of ["two", "three", "four"]) await host.prompt(text);
+    await host.session.prompt("/soul soul-b");
+    const compacted = await host.prompt("five");
+    const next = await host.prompt("six");
+    assert.deepEqual({ compacted, next }, { compacted: ["|A>B"], next: ["A>B"] });
   },
 
   "a compaction after the last turn starts no call, and takes soul b into the head": async (
@@ -657,6 +694,22 @@ const scenarios = {
     await host.prompt("one");
     const run = await commandsDuringTool(host, "/soul soul-b", "/soul soul-b");
     assert.deepEqual({ run }, { run: ["A", "A>B", "A>B", "A>B"] });
+  },
+
+  "/soul b and a message of the user during a tool send soul b once": async (open) => {
+    const host = await open({ soul: "a" });
+    await host.prompt("one");
+    host.plan(gatedTool().step, READ);
+    const run = await host.during(async () => {
+      const toolStart = host.nextTool();
+      const running = host.session.prompt("two");
+      await toolStart;
+      await host.session.prompt("/soul soul-b");
+      // NOTE: for this message, OMP moves the tool into the background and goes on without it.
+      await host.session.prompt("three", { streamingBehavior: "steer" });
+      await running;
+    });
+    assert.deepEqual({ run }, { run: ["A", "A>B", "A>B"] });
   },
 
   "/soul b drops the due beat of soul a, and the first beat of soul b is due 6 turns later": async (
@@ -703,6 +756,14 @@ const scenarios = {
     host.plan(READ, READ, READ);
     const run = await host.prompt("two");
     assert.deepEqual({ run }, { run: ["A", "A+hbA", "A+hbA+hbA", "A+hbA+hbA+hbA"] });
+  },
+
+  "a beat on the turn of a failed tool comes after the next tool": async (open) => {
+    const host = await open({ soul: "a", heartbeatMode: 2 });
+    await host.prompt("one");
+    host.plan(READ, { ...READ, args: { path: "missing.txt", i: "Failing" } }, READ);
+    const run = await host.prompt("two");
+    assert.deepEqual({ run }, { run: ["A", "A", "A", "A+hbA"] });
   },
 
   "beats keep their count through a run, and restart it at each compaction in it": async (open) => {

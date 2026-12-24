@@ -22,6 +22,8 @@ const PROCESS_OF: Record<ScenarioName, number> = {
 
   "a new session starts with the saved soul, and not with the soul of the last one": 2,
   "a fork keeps the head and the soul message": 2,
+  "a fork during a tool on a beat turn starts no call": 2,
+  "a fork during a tool after /soul b starts no call": 2,
   "/compact right after a resume starts no call, and the beats count from it": 2,
   "a compaction that drops the message of soul b takes soul b into the head": 2,
   "a compaction that drops the message of soul b takes a later soul a into the head": 2,
@@ -32,11 +34,13 @@ const PROCESS_OF: Record<ScenarioName, number> = {
 
   "a compaction during a run keeps the head and sends the soul message again": 3,
   "a compaction before the first answer sends the soul message again, but only once": 3,
+  "/soul b right before a prompt that compacts first sends one message": 3,
   "a compaction after the last turn starts no call, and takes soul b into the head": 3,
   "after a context overflow, the repeated call has the soul message again": 3,
   "a failed prompt and then /compact start no call": 3,
   "/soul b and /soul a during a tool send nothing": 3,
   "/soul b twice during a tool sends one message after it": 3,
+  "/soul b and a message of the user during a tool send soul b once": 3,
   "/soul b during an answer that breaks off waits for the next prompt": 3,
 
   "a beat on the last turn of a run waits for the next prompt, and a compaction restarts the count": 4,
@@ -46,6 +50,7 @@ const PROCESS_OF: Record<ScenarioName, number> = {
   "a compaction between runs drops a due beat": 4,
   "the final yield of a subagent on a beat turn starts no call": 4,
   "a beat after every turn comes with the call after each tool step": 4,
+  "a beat on the turn of a failed tool comes after the next tool": 4,
   "beats keep their count through a run, and restart it at each compaction in it": 4,
 
   "an answer that breaks off in a tool call on a beat turn starts no call": 5,

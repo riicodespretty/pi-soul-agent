@@ -28,7 +28,7 @@ export interface SessionHistory {
 export interface Turn {
   /** False for a turn that ends with an error. OMP then repeats the call. */
   readonly isAnswer: boolean;
-  /** Whether the same run has another turn after this one. */
+  /** Whether the same run surely has another turn after this one. */
   readonly runGoesOn: boolean;
 }
 
@@ -67,6 +67,8 @@ interface Conversation {
   beat: "none" | "due" | "offered";
   /** Whether the model has not answered the last prompt yet. */
   awaitsAnswer: boolean;
+  /** The soul text that OMP has queued. It counts while `newestEntry` is the end of the history. */
+  queued?: { readonly prompt?: string; readonly newestEntry?: string };
 }
 
 // NOTE: the next turn is the activation turn, which counts 0.
@@ -143,11 +145,16 @@ function isLastRead(
 
 /** The message that tells the model about a changed soul, if it last read another one. */
 function changeMessage(
-  { head }: Conversation,
+  { head, queued }: Conversation,
   soul: SessionSoul | undefined,
   history: SessionHistory,
 ): HiddenMessage | undefined {
-  if (isLastRead(soul?.prompt, head, history.getBranch())) return undefined;
+  const branch = history.getBranch();
+  const isKnown =
+    queued && queued.newestEntry === branch.at(-1)?.id
+      ? queued.prompt === soul?.prompt
+      : isLastRead(soul?.prompt, head, branch);
+  if (isKnown) return undefined;
   return soul ? soulMessage(soul) : NO_SOUL_MESSAGE;
 }
 
@@ -273,7 +280,10 @@ export function makeSoulSession(): SoulSession {
         return withKnownSoul((soul) => {
           if (soul && isBeat(soul.heartbeatMode, turns)) target.beat = "due";
           if (!runGoesOn) return undefined;
-          return changeMessage(target, soul, history) ?? takeBeat(target, soul, "none");
+          const change = changeMessage(target, soul, history);
+          if (!change) return takeBeat(target, soul, "none");
+          target.queued = { prompt: soul?.prompt, newestEntry: history.getBranch().at(-1)?.id };
+          return change;
         });
       }),
 
@@ -282,9 +292,14 @@ export function makeSoulSession(): SoulSession {
         const target = conversation;
         if (target.head) target.head.isFree = true;
         Object.assign(target, COMPACTED_SCHEDULE);
-        return withKnownSoul((soul) =>
-          target.awaitsAnswer ? changeMessage(target, soul, history) : undefined,
-        );
+        return withKnownSoul((soul) => {
+          if (!target.awaitsAnswer) return undefined;
+          const branch = history.getBranch();
+          const compactionAt = branch.findLastIndex(({ type }) => type === "compaction");
+          // NOTE: a message that was not in the history before still goes with the prompt.
+          const hadRead = isLastRead(soul?.prompt, target.head, branch.slice(0, compactionAt));
+          return hadRead ? changeMessage(target, soul, history) : undefined;
+        });
       }),
 
     clear() {
