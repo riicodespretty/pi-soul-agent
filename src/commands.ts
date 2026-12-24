@@ -10,6 +10,7 @@ import type { HeartbeatMode, ParsedSoulCommand } from "./types";
 import { SoulSpecLoader, type LoadedSoul } from "./loader";
 import { heartbeatMessage } from "./heartbeat-notice";
 import { describeCause, notifyUI } from "./helpers/notify-ui";
+import { lawLines } from "./system-prompt";
 
 export function parseSoulCommandArgs(args: string): ParsedSoulCommand {
   const trimmed = args.trim();
@@ -354,10 +355,7 @@ export function registerSoulInfoCommand(
 
             const { namePart, summary } = soulLineParts(soul);
             const { avatar, avatarAlt } = soul.manifest.files;
-            const laws = (soul.manifest.safety?.laws ?? []).map(
-              ({ priority, rule, enforcement, scope }) =>
-                `- Priority ${priority} (${enforcement}, scope: ${scope}): ${rule.trim().replace(/\s+/g, " ")}`,
-            );
+            const laws = lawLines(soul.manifest);
 
             let msg = `Active soul: ${namePart}`;
             if (summary) msg += `\n  ${summary}`;

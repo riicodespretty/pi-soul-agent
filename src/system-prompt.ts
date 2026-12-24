@@ -11,6 +11,13 @@ const factLines = (facts: Record<string, boolean | string | readonly string[] | 
     return text ? [`${label}: ${text}`] : [];
   });
 
+/** One line for each safety law, by priority. */
+export const lawLines = ({ safety }: SoulManifest) =>
+  (safety?.laws ?? []).map(
+    ({ priority, rule, enforcement, scope }) =>
+      `- Priority ${priority} (${enforcement}, scope: ${scope}): ${onOneLine(rule)}`,
+  );
+
 function environmentLines(manifest: SoulManifest): string[] {
   const { environment, interactionMode, sensors, actuators } = manifest;
   const hardware = manifest.hardwareConstraints ?? {};
@@ -99,10 +106,7 @@ export function buildSystemPrompt(manifest: SoulManifest, level: number = 2): st
     const environment = environmentLines(manifest);
     if (environment.length > 0) parts.push(`\n\n── Environment\n${environment.join("\n")}`);
 
-    const laws = (manifest.safety?.laws ?? []).map(
-      ({ priority, rule, enforcement, scope }) =>
-        `- Priority ${priority} (${enforcement}, scope: ${scope}): ${onOneLine(rule)}`,
-    );
+    const laws = lawLines(manifest);
     if (laws.length > 0) parts.push(`\n\n── Safety Laws\n\n${laws.join("\n")}`);
   }
 

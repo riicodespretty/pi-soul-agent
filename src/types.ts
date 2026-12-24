@@ -8,13 +8,15 @@ import {
   SchemaGetter,
   SchemaIssue,
 } from "effect";
-import { logWarning } from "./logger";
 
 const describeIssue = SchemaIssue.makeFormatterDefault();
 
 /** Logs why the value of `field` does not fit, and gives none in its place. */
 const ignoreMisfit = (field: string) => (issue: SchemaIssue.Issue) =>
-  Effect.as(logWarning("manifest", `Ignored ${field}: ${describeIssue(issue)}`), Option.none());
+  Effect.as(
+    Effect.logWarning(`[manifest] Ignored ${field}: ${describeIssue(issue)}`),
+    Option.none(),
+  );
 
 /** Decodes like `schema`, but leaves out a value that does not fit. */
 const lenient = <A extends S.Constraint>(field: string, schema: A) =>

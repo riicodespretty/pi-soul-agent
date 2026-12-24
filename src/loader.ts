@@ -4,7 +4,6 @@ import type { Path } from "effect/Path";
 import type { SoulManifest, WritableSoulManifestProps } from "./types";
 import { SoulLoadError } from "./errors";
 import { expandHome, parseManifest, readJsonFile, readSoulFile } from "./services/soul-fs";
-import { logWarning } from "./logger";
 
 const SOUL_SEARCH_PATHS = [
   "~/.omp/agent/souls",
@@ -36,7 +35,7 @@ export class SoulSpecLoader extends Context.Service<SoulSpecLoader>()("app/SoulS
       fs.readDirectory(folder).pipe(
         Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed([])),
         Effect.catch(({ reason }) =>
-          Effect.as(logWarning("loader", `Failed to read ${folder}: ${reason._tag}`), []),
+          Effect.as(Effect.logWarning(`[loader] Failed to read ${folder}: ${reason._tag}`), []),
         ),
         // NOTE: Bun does not sort the names, and the first match wins.
         Effect.map((names) =>
@@ -105,7 +104,7 @@ export class SoulSpecLoader extends Context.Service<SoulSpecLoader>()("app/SoulS
           if (!standardFile) return Effect.void;
           return readAndSet(field, standardFile).pipe(
             Effect.when(fs.exists(`${path}/${standardFile}`)),
-            Effect.catch(({ message }) => logWarning("loader", message)),
+            Effect.catch(({ message }) => Effect.logWarning(`[loader] ${message}`)),
           );
         };
 
@@ -139,7 +138,7 @@ export class SoulSpecLoader extends Context.Service<SoulSpecLoader>()("app/SoulS
           realPaths.add(realPath);
 
           const soul = yield* read(key, path, 1).pipe(
-            Effect.tapError(({ message }) => logWarning("loader", message)),
+            Effect.tapError(({ message }) => Effect.logWarning(`[loader] ${message}`)),
             Effect.option,
           );
           if (Option.isSome(soul)) souls.push(soul.value);

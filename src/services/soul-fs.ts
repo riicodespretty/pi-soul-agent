@@ -58,6 +58,9 @@ export function parseManifest(
 
 // ── File reading ──
 
+const readError = (path: string) => (cause: PlatformError) =>
+  new FileSystemError({ message: `Failed to read ${path}: ${cause.reason._tag}`, path, cause });
+
 /**
  * Read and parse a JSON file, returning the parsed value as `unknown`.
  * Callers validate the shape via Schema before use.
@@ -66,7 +69,8 @@ export function readJsonFile(
   fs: FileSystem,
   soulPath: string,
 ): Effect.Effect<unknown, FileSystemError | ManifestParseError> {
-  return readTextFile(fs, soulPath).pipe(
+  return fs.readFileString(soulPath).pipe(
+    Effect.mapError(readError(soulPath)),
     Effect.flatMap((content) =>
       Effect.try({
         try: (): unknown => JSON.parse(content),
@@ -79,19 +83,6 @@ export function readJsonFile(
       }),
     ),
   );
-}
-
-const readError = (path: string) => (cause: PlatformError) =>
-  new FileSystemError({ message: `Failed to read ${path}: ${cause.reason._tag}`, path, cause });
-
-/**
- * Read a text file, returning its content as a string.
- */
-export function readTextFile(
-  fs: FileSystem,
-  soulPath: string,
-): Effect.Effect<string, FileSystemError> {
-  return fs.readFileString(soulPath).pipe(Effect.mapError(readError(soulPath)));
 }
 
 /**
