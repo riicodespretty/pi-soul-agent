@@ -57,6 +57,7 @@ const PROCESS_OF: Record<ScenarioName, number> = {
 
   "a queued message that the user sends at once brings soul b or a beat, and no more calls": 5,
   "a run that OMP starts itself after /clear, still with the old block, gets the change": 5,
+  "a run that OMP starts itself after /resume gets the soul after its first tool": 5,
   "/soul and a message of the user during each tool of a long run send each soul once": 5,
   "an answer that breaks off in a tool call on a beat turn starts no call": 5,
   "/soul-heartbeat between runs starts no call, and comes with the next prompt": 5,

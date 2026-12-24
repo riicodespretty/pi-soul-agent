@@ -291,6 +291,16 @@ describe("before_agent_start", () => {
     expect(await host.prompt(["A"])).toEqual({ systemPrompt: ["A", zenPrompt] });
   });
 
+  it("shows at the next prompt, and not on resume, that the soul cannot be loaded", async () => {
+    const { host } = startHost({ ...zenIsSaved, [MANIFEST]: "{ not json" });
+
+    await host.emit("session_switch", { reason: "resume" });
+    expect(host.notices).toEqual([]);
+
+    await host.prompt();
+    expect(host.notices).toMatchObject([{ level: "error" }]);
+  });
+
   it("keeps the block in a fork, and takes the current soul after /clear, /new or a resume", async () => {
     const { host } = startHost({ ...zenIsSaved, ...coder });
     await host.prompt(["A"]);
@@ -341,6 +351,19 @@ describe("turn_end", () => {
 
     expect(host.sent).toEqual([{ message: coderMessage, options: { deliverAs: "aside" } }]);
   });
+
+  it.each(["new", "resume"])(
+    "sends the saved soul when OMP starts a run without a prompt after session_switch with %s",
+    async (reason) => {
+      const { host } = startHost({ ...zenIsSaved, ...coder });
+      await host.run("soul", "coder");
+      await host.emit("session_switch", { reason });
+
+      await host.emit("turn_end", toolTurn);
+
+      expect(host.sent).toEqual([{ message: coderMessage, options: { deliverAs: "aside" } }]);
+    },
+  );
 
   it.each<{ end: string; toolResults: typeof toolTurn.toolResults; stopReason?: string }>([
     { end: "without a tool call", toolResults: [] },

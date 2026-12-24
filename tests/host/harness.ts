@@ -813,6 +813,20 @@ const scenarios = {
     assert.deepEqual({ woken, next }, { woken: ["A", "A>clear", "A>clear"], next: ["A>clear"] });
   },
 
+  "a run that OMP starts itself after /resume gets the soul after its first tool": async (open) => {
+    const host = await open({ soul: "a", inFile: true });
+    await host.prompt("one");
+    const { sessionFile } = host.session;
+    assert.ok(sessionFile);
+    await host.session.newSession();
+    await host.prompt("two");
+    await host.session.switchSession(sessionFile, { keepModel: true });
+    host.plan(READ, READ);
+    const woken = await wake(host);
+    const next = await host.prompt("three");
+    assert.deepEqual({ woken, next }, { woken: ["-", "->A", "->A"], next: ["->A"] });
+  },
+
   "/soul and a message of the user during each tool of a long run send each soul once": async (
     open,
   ) => {

@@ -7,7 +7,8 @@ import { notifyUI } from "./helpers/notify-ui";
 
 /**
  * Register the handlers for the start, the change, the clearing and the compaction of a session.
- * A started or new session lists the souls for tab completion, and shows which soul it has.
+ * A started or new session lists the souls for tab completion, and shows which soul it has. A
+ * resumed session only reads its soul, because it can go on with an old prompt.
  */
 export function registerSessionHandlers(
   pi: ExtensionAPI,
@@ -38,6 +39,7 @@ export function registerSessionHandlers(
     if (event.reason === "fork") return;
     session.startConversation();
     if (event.reason === "new") await showSoul(ctx);
+    else await runtime.runPromise(Effect.ignore(session.current));
   });
 
   pi.on("session_clear", () => session.clear());
