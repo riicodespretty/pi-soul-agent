@@ -35,17 +35,21 @@ Before each prompt and after each tool step, the plugin compares the soul of the
 
 The plugin looks only at entries that OMP still sends to the model: those after the last `/clear`, and those that the last compaction kept. When OMP has cut a part out of a notice, the plugin counts it as another soul and sends the notice again.
 
+One notice can be missing in the history for a moment: the one that OMP still has in its queue for the next call. When the user has written a message during the same tool, OMP first asks the plugin what belongs to that message. So the plugin remembers the soul of the queued notice, together with the newest entry of the history. As soon as the history has a newer entry, only the history counts again.
+
 ### Messages wait for a moment that costs nothing
 
 A message goes out at one of three moments:
 
 1. **With the next prompt.** OMP waits for the `before_agent_start` handler, and sends its message together with the prompt.
 2. **After a tool step, when the run goes on.** The `turn_end` handler sends the message as an `aside`. OMP adds it to the next call without interrupting anything.
-3. **After a compaction, while the last prompt has no answer yet.** The compaction may have removed the notice that came with this prompt. The `session_compact` handler sends it again as a `steer`, which OMP puts into the first call of the run.
+3. **After a compaction, while the last prompt has no answer yet.** The compaction may have removed a notice that the model had read. The `session_compact` handler then sends it again as a `steer`, which OMP puts into the first call of the run. A notice that still goes with this prompt was not in the history before the compaction, so it is not sent twice.
 
 Any other moment has a price. A message that arrives while a tool runs interrupts the tool. A message that is left over at the end of a run makes OMP call the model once more, also after Esc and after the `yield` that ends a subagent.
 
-So the plugin sends a message after a turn only when another call follows. That is the case when the answer called tools, OMP has run them, and none of them is a successful `yield`. An answer that failed or was cut off in a tool call has tool results too. But OMP has run none of its tools, and the run can end there.
+So the plugin sends a message after a turn only when another call surely follows. That is the case when the answer called tools, OMP has run them, all of them succeeded, and none of them is `yield`. An answer that failed or was cut off in a tool call has tool results too. But OMP has run none of its tools, and the run can end there.
+
+A failed tool does not end a run by itself. But `/fork` or the time limit of `omp -p --max-time` can stop a run while a tool runs, and the `turn_end` event does not say so. It only shows that the tool failed, because OMP cut it off. So after any failed tool, the message waits for the next tool step or the next prompt. It comes a little later, but it does not start the work again that the user has stopped.
 
 At most one message goes out at a time. A soul notice comes before a heartbeat, and the heartbeat then waits for the next moment.
 
@@ -58,7 +62,7 @@ A compaction is turn 0, and the next turn counts 1. With `lite`, the next heartb
 ## Considered options
 
 - **Keep the shared object, and add the number of compactions to its key** (rejected). All sessions of a process would still share the key, so they would still take heartbeats from each other.
-- **Store a flag for each notice that was sent** (rejected). OMP can call `before_agent_start` more than once for one prompt and drop the earlier result. A rewind, a resume or a compaction can take a notice out of the conversation. After each of these, the flag would be wrong. The history is right in all of these cases.
+- **Store a flag for each notice that was sent** (rejected). OMP can call `before_agent_start` more than once for one prompt and drop the earlier result. A rewind, a resume or a compaction can take a notice out of the conversation. After each of these, the flag would be wrong. The history is right in all of these cases. The memory of a queued notice is no such flag, because it ends with the next entry of the history.
 - **Give a heartbeat to OMP's queue for the next prompt**, `nextTurn` (rejected). The plugin cannot take it back, so a heartbeat of the old soul would still arrive after `/soul`.
 - **Send messages from a `tool_result` handler** (rejected). OMP waits for such a handler and adds its text after the tool results, so a message would always be in time. But OMP starts the subagents of a `task` call early, while the model still writes the call (`task.speculativeLaunch`, on by default). It stops doing so as soon as any extension has a handler for tool events. Every user of the plugin would lose this in every session, also without a soul. So the plugin has neither a `tool_call` nor a `tool_result` handler, and a test in a real OMP session checks that.
 
@@ -67,7 +71,7 @@ A compaction is turn 0, and the next turn counts 1. With `lite`, the next heartb
 - **An extension that loads first makes messages late.** OMP does not wait for `turn_end` handlers, and it calls the extensions one after another, in the order in which it loaded them. When another extension with such a handler loads before this plugin, a message in the middle of a run misses the next model call. It is enough that the handler exists, even when it does nothing. The message arrives one call later, and if the run ends there, OMP makes one more call for it. If the handler takes longer than a model call, messages come later still, and a soul notice can come twice. Messages that go out with a prompt are not affected. To avoid the limit, [load this plugin first](https://github.com/riicodespretty/pi-soul-agent/blob/main/README.md#load-this-plugin-first).
 - **One call can miss a changed soul.** When OMP compacts in the middle of a run, a soul notice can disappear into the summary. The plugin sends it again after the next tool step. In the one call before that, the model reads only the pinned soul.
 - **A fork in a new pane or window starts with the default soul.** OMP opens a copy of the conversation there in a new process, and this process does not know the pinned block. So the fork pins the default soul, as a resumed session does. If a `/soul` has changed the default since the old session pinned its block, the fork gets another block, and the provider's cache does not fit. In the Tern terminal, `/fork` alone already opens a new pane.
-- **A heartbeat can cost `omp -p --max-time` its answer.** When the time limit cuts off a running tool, the run ends with that turn. OMP's loop knows this (`willContinue`), but the `turn_end` event does not say it, so the plugin still sends a heartbeat that is due. OMP then takes the run as unfinished: it makes no extra call, but it prints an error instead of the partial answer, and its exit code is 1. With the heartbeat mode `off`, it prints the partial answer.
+- **A run that stops right after a tool.** Between the end of a successful tool and the end of its turn, there is a short moment. When something other than Esc stops the run in this moment, such as `/fork`, the plugin does not see it. If a message is due, it goes out, and OMP calls the model once more. When the time limit of `omp -p --max-time` hits this moment, OMP can print an error instead of the partial answer. OMP's loop knows that the run is over (`willContinue`). If the `turn_end` event said so too, this limit would be gone.
 - **Two copies of the plugin disturb each other.** If OMP loads the plugin from two places in one session, such as an installed copy and a checkout, the model gets two soul blocks and each heartbeat twice. Only one copy gets the `/soul` command. After it, the two copies tell the model different souls in turn. A link to the installed copy is no second copy, because OMP loads the same file only once.
 - **A change of the provider after a compaction.** Some providers compact a conversation in a format that only they can read. After a switch to another provider, OMP ignores that compaction, and the plugin does not know it. One soul notice can then be missing or come twice. This limit comes from the source of OMP and has no test.
 

@@ -18,6 +18,8 @@ A soul is a folder with a `soul.json`, the manifest, and Markdown files. [SoulSp
 
 Each path in `files` and `examples` is relative to the soul folder. An absolute path, a `..` segment, a backslash or a null byte makes the manifest invalid. Before the plugin reads one of these files, it follows all links, and the real file must lie in the real soul folder. Without this rule, a soul could put any file of the user into the prompt.
 
+The plugin reads only regular files, also for `soul.json`. A read of a pipe or a device can wait forever, or take what the user types. OMP would then not start, although the user had never chosen that soul.
+
 `files.avatar` is such a path or an `https://` URL. The plugin checks only the text and never opens the picture, so a missing one does no harm.
 
 ### Standard files count without an entry
@@ -50,6 +52,10 @@ Most older fields stay as strict as they were. So an unknown `environment` still
 
 The prompt states a fact about hardware or safety only when the manifest does.
 
+### The terminal gets no control characters
+
+The list of souls and the tab completion show texts of souls that the user has only downloaded. A terminal takes some control characters as commands. With them, a description could write to the clipboard of the user. So the plugin removes all control characters but line breaks and tabs before OMP shows a text. The model still gets the text as it is.
+
 ### A pack loads like a persona
 
 A pack of SoulSpec 0.6 must hold a `SOUL.md` too, so it loads like any other soul. The plugin reads the fields `includes`, `memory`, `rules` and `registry`, but does nothing with them, because 0.6 is still a draft.
@@ -65,6 +71,6 @@ A pack of SoulSpec 0.6 must hold a `SOUL.md` too, so it loads like any other sou
 
 - Some souls that 1.2.1 loaded no longer load: a soul with a path or a link that leads out of its folder, and at Levels 2 and 3 a soul without a `SOUL.md`.
 - `/soul` compares names exactly. On macOS, `/soul Coder` found the folder `coder` before. Now it does not.
-- Hidden folders and the folder `_backup`, where ClawSouls keeps old copies, are not searched any more.
+- Hidden folders and the folder `_backup`, where ClawSouls keeps old copies, are not searched any more. Neither is a folder with control characters in its name, because tab completion would put them into the input line.
 - `~/.omp/agent/souls` and `~/.clawsouls/souls` are new and come before older folders. A soul there wins over one with the same key in an older folder.
 - When the author of a virtual soul wrote the laws only into `soul.json`, the model does not know them. Only `/soul-info` shows them.

@@ -152,7 +152,7 @@ A turn is one answer of the model with the tools that it uses. The count begins 
 
 `/soul <name>` sets the mode to `lite` again. So choose the soul first and the mode after it.
 
-A heartbeat waits for a moment that costs nothing: the end of a tool step, or your next prompt. It does not interrupt a tool, and it starts no extra call to the model. Other extensions can disturb this: see [Load this plugin first](#load-this-plugin-first).
+A heartbeat waits for a moment that costs nothing: the end of a tool step without an error, or your next prompt. It does not interrupt a tool, and it starts no extra call to the model. Other extensions can disturb this: see [Load this plugin first](#load-this-plugin-first).
 
 **The beads behind `full`.** The mode follows a Buddhist [mala](https://en.wikipedia.org/wiki/Japamala), a string of 108 beads: frequent reminders at the beginning, and then a slow and steady pulse.
 
@@ -187,7 +187,7 @@ The plugin looks in these folders. If two of them have a soul with the same name
 
 A soul is a folder with a `soul.json`. Its folder name is its name for `/soul`. A soul can also lie one level deeper, in a folder of its author: its name is then `<author>/<name>`. `/soul` also accepts the `name` from the `soul.json`. Upper and lower case matter.
 
-The plugin skips folders without a `soul.json`, hidden folders, and `_backup`, where the ClawSouls tool keeps old copies.
+The plugin skips folders without a `soul.json`, hidden folders, folders with control characters in their name, and `_backup`, where the ClawSouls tool keeps old copies.
 
 ### Write a soul
 

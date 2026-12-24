@@ -19,9 +19,9 @@ The code began as a port of `@vtstech/pi-soul` to [Effect](https://effect.websit
 | `src/heartbeat-notice.ts`  | The message of a heartbeat.                                                                                                     |
 | `src/types.ts`             | The schemas for `soul.json` and for the default soul. The TypeScript types come from them.                                      |
 | `src/errors.ts`            | The three error types.                                                                                                          |
-| `src/services/soul-fs.ts`  | Reads JSON, manifests and the text files of a soul. It checks that a file lies in the soul folder.                              |
+| `src/services/soul-fs.ts`  | Reads JSON, manifests and the text files of a soul. It checks that a file is a regular one and lies in the soul folder.         |
 | `src/logger.ts`            | Sends the logs of Effect to the log file of OMP, from the level Info on. `PI_EXTENSIONS_DEBUG=1` lowers the level to Debug.     |
-| `src/helpers/notify-ui.ts` | Shows a notice to the user, and describes an error in words.                                                                    |
+| `src/helpers/notify-ui.ts` | Shows a notice to the user, removes control characters from such texts, and describes an error in words.                        |
 
 ## One instance for each session
 
@@ -38,7 +38,7 @@ OMP calls the default export of `.pi/extensions/soul.ts` once for each open sess
 - **The schedule**: the turns since the activation or the last compaction, and whether a heartbeat waits.
 - **Whether the model has answered the last prompt.** If OMP compacts before that, the plugin sends a lost soul notice again at once.
 
-It does not store which soul the model read last. It finds that in the session history each time. [ADR 0003](../adr/0003-one-soul-per-session-with-a-pinned-prompt-block.md) has the rules and the reasons.
+It does not store which soul the model read last. It finds that in the session history each time. Only a notice that OMP still has in its queue is not there yet, so the state remembers it until the history moves on. [ADR 0003](../adr/0003-one-soul-per-session-with-a-pinned-prompt-block.md) has the rules and the reasons.
 
 ## Events
 
@@ -49,7 +49,7 @@ It does not store which soul the model read last. It finds that in the session h
 | `session_clear`      | Starts a new conversation with the same soul.                                                                                                                                                 |
 | `session_compact`    | Restarts the heartbeats. Between two runs, the next prompt then pins a new head block. Before the first answer to a prompt, it sends a lost soul notice again.                                |
 | `before_agent_start` | Adds the head block after the blocks of OMP, and sends at most one message with the prompt. Does nothing on `revive`, when OMP wakes a parked subagent.                                       |
-| `turn_end`           | Counts the turn. If the run goes on, it sends at most one message.                                                                                                                            |
+| `turn_end`           | Counts the turn. If the run surely goes on, it sends at most one message.                                                                                                                     |
 
 The plugin has no handler for tool events, on purpose: ADR 0003 says why.
 

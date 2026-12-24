@@ -87,9 +87,9 @@ omp --no-extensions --extension .pi/extensions/soul.ts   # OMP with this checkou
 | `src/heartbeat-notice.ts`  | `heartbeatMessage(text)` and the type `HiddenMessage`                                                                                     |
 | `src/types.ts`             | Effect `Schema` — SOURCE OF TRUTH for every soul.json shape                                                                               |
 | `src/errors.ts`            | `ManifestParseError`, `FileSystemError`, `SoulLoadError`; the loader gives out only the last one                                          |
-| `src/services/soul-fs.ts`  | `expandHome`, `parseManifest`, `readJsonFile`, `readSoulFile` (refuses a link that leads out of the soul folder)                          |
+| `src/services/soul-fs.ts`  | `expandHome`, `parseManifest`, `readJsonFile`, `readSoulFile` (refuses a link that leads out of the soul folder). Only regular files      |
 | `src/logger.ts`            | `loggerLayer(logger)`: Effect logs go to OMP's log file, never to the terminal                                                            |
-| `src/helpers/notify-ui.ts` | `notifyUI` (safe `ctx.ui.notify` wrapper) and `describeCause`                                                                             |
+| `src/helpers/notify-ui.ts` | `notifyUI`: the only way to show a notice. `printableText`: for soul text that OMP shows in another way. `describeCause`                  |
 
 `docs/architecture/architecture-overview.md` says how they work together.
 

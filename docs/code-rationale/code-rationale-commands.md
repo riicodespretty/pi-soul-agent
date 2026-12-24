@@ -16,7 +16,7 @@ The loader reads `HEARTBEAT.md` only at Level 3. A mode that the user sets at a 
 
 OMP wants the completions at once and does not wait for a file. So `scanSouls` keeps the list of souls in memory. It runs at the start of a session and in every soul command, and the completions only read the list. `/soul <name>` does not use this list. It looks on the disk, so it also finds a soul that was added a moment ago.
 
-The completions insert the key of a soul and show its display name, because the key belongs to only one soul.
+The completions insert the key of a soul and show its display name, because the key belongs to only one soul. `printableText` takes the control characters out of the text that they show, and `notifyUI` does the same for every notice: see [ADR 0005](../adr/0005-how-the-plugin-reads-soulspec.md).
 
 ## What `/soul-info` shows
 

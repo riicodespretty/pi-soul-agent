@@ -26,7 +26,10 @@ A step that pauses, such as reading a file, would break this without an error.
 
 After a turn, the model gets another call only when OMP has run the tools of its answer. Tool results alone do not show that. OMP also writes results for an answer that failed, was stopped or was cut off, although it has run none of its tools. So `hasRunTools` looks at the stop reason first. It accepts `toolUse` and `stop`, as OMP does.
 
-`hasYielded` finds the end of a subagent. A successful `yield` hands over its result, and no call follows.
+`mayHaveStopped` looks for two signs that no call follows:
+
+- **A `yield`.** It hands over the result of a subagent and ends its run.
+- **A failed tool.** It can be one that OMP cut off because the run was stopped. The event does not say why a tool failed, so an ordinary failure counts too, and the message waits for one more step.
 
 A turn with the stop reason `error` is not an answer. OMP repeats the call, so the model still has to read the message of this prompt.
 
@@ -37,6 +40,10 @@ A turn with the stop reason `error` is not an answer. OMP repeats the call, so t
 - After a `/clear`, it begins behind the `reset_boundary` entry.
 - After a compaction, it begins at the entry that the compaction names in `firstKeptEntryId`. If there is no such entry, it begins at the compaction.
 - A compaction by OpenAI replaces the kept entries too. Then the part begins behind the entry in `providerReplayThroughEntryId`.
+
+An `aside` is not in the history until the next call. `queued` holds its soul text and the newest entry at that time. While this entry is still the newest one, `changeMessage` compares with `queued` and not with the history.
+
+After a compaction, `compact` asks two questions: had the model read the soul before the compaction, and does it still read it now? Only a soul that got lost in between goes out again. For the first question, it looks at the history up to the compaction entry.
 
 OMP can also cut a long text out of an old message. A notice that was cut counts as another soul, so the plugin sends the soul again. For the same reason, the soul text stands outside of the `<system-notice>` tag: OMP can cut a long text that stands between two tags.
 
