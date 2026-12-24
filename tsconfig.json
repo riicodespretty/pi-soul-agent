@@ -19,6 +19,7 @@
     "erasableSyntaxOnly": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["src", "tests"],
+  // NOTE: a bare ".pi" matches nothing, because TypeScript reads a name with a dot as a file.
+  "include": [".pi/**/*", "src", "tests"],
   "exclude": ["src/.source"]
 }

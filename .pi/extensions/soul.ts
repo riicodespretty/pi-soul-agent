@@ -1,56 +1,36 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { ManagedRuntime, Layer } from "effect";
-import { NodeFileSystem } from "@effect/platform-node";
-import { layer as NodePathLayer } from "@effect/platform-node/NodePath";
-import { LoggerLayer } from "../../src/logger";
-import { SoulSpecLoader } from "../../src/loader";
-import { ActiveSoulPersistence } from "../../src/persistence";
+import { MutableRef } from "effect";
+import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
+import { makeRuntime } from "../../src/runtime";
 import {
   registerSoulListCommand,
   registerSoulCommand,
   registerSoulInfoCommand,
   registerSoulHeartbeatCommand,
+  type KnownSouls,
 } from "../../src/commands";
 import {
   registerSessionStartHandler,
-  registerResourcesDiscoverHandler,
   registerBeforeAgentStartHandler,
   registerHeartbeatReminderHandler,
 } from "../../src/events";
 
 /**
- * Application layer stack.
- * Requirements are satisfied by providing NodeFileSystem + NodePath layers.
- */
-const runtime = ManagedRuntime.make(
-  SoulSpecLoader.Default.pipe(
-    Layer.provideMerge(NodeFileSystem.layer),
-    Layer.provideMerge(NodePathLayer),
-    Layer.provideMerge(
-      ActiveSoulPersistence.Default.pipe(
-        Layer.provideMerge(NodeFileSystem.layer),
-        Layer.provideMerge(NodePathLayer),
-      ),
-    ),
-    Layer.provideMerge(LoggerLayer),
-  ),
-);
-
-/**
  * Pi Soul Agent Extension Entry Point
  *
- * @param pi - The Pi Coding Agent Extension API
+ * @param pi - The OMP extension API
  */
 export default function piSoulAgent(pi: ExtensionAPI) {
+  const runtime = makeRuntime(pi.logger);
+  const knownSouls: KnownSouls = MutableRef.make([]);
+
   // Register commands
-  registerSoulListCommand(pi, runtime);
-  registerSoulCommand(pi, runtime);
-  registerSoulInfoCommand(pi, runtime);
-  registerSoulHeartbeatCommand(pi, runtime);
+  registerSoulListCommand(pi, runtime, knownSouls);
+  registerSoulCommand(pi, runtime, knownSouls);
+  registerSoulInfoCommand(pi, runtime, knownSouls);
+  registerSoulHeartbeatCommand(pi, runtime, knownSouls);
 
   // Register event handlers
-  registerSessionStartHandler(pi, runtime);
-  registerResourcesDiscoverHandler(pi, runtime);
+  registerSessionStartHandler(pi, runtime, knownSouls);
   registerBeforeAgentStartHandler(pi, runtime);
   registerHeartbeatReminderHandler(pi, runtime);
 }

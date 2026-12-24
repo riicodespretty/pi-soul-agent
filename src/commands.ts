@@ -1,11 +1,13 @@
-import { Cause, Data, Effect, Option, pipe } from "effect";
-import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
-import type { AppRuntime, HeartbeatMode, ParsedSoulCommand, SoulManifest } from "./types";
+import { Data, Effect, MutableRef, Option, pipe } from "effect";
+import type { ExtensionAPI, ExtensionCommandContext } from "@oh-my-pi/pi-coding-agent";
+import type { AppRuntime } from "./runtime";
+import type { HeartbeatMode, ParsedSoulCommand, SoulManifest } from "./types";
 import { SoulSpecLoader } from "./loader";
 import { ActiveSoulPersistence } from "./persistence";
 import { buildSystemPrompt } from "./system-prompt";
 import { renderHeartbeatNotice } from "./heartbeat-notice";
-import { notifyUI } from "./helpers/notify-ui";
+import { describeCause, notifyUI } from "./helpers/notify-ui";
+import { logWarning } from "./logger";
 
 export function parseSoulCommandArgs(args: string): ParsedSoulCommand {
   const trimmed = args.trim();
@@ -44,7 +46,7 @@ export function parseSoulCommandArgs(args: string): ParsedSoulCommand {
 
   // Parse optional --level flag using Option (match can return null)
   const level = pipe(
-    Option.fromNullable(/--level\s*=\s*(\d+)/i.exec(trimmed) ?? /--level\s+(\d+)/i.exec(trimmed)),
+    Option.fromNullishOr(/--level\s*=\s*(\d+)/i.exec(trimmed) ?? /--level\s+(\d+)/i.exec(trimmed)),
     Option.map((m) => Math.max(1, Math.min(3, Number.parseInt(m[1], 10)))),
     Option.getOrElse(() => 2),
   );
@@ -78,6 +80,22 @@ function soulLineParts(soul: SoulManifest): { namePart: string; summary: string 
   return { namePart, summary };
 }
 
+/** The souls that tab completion offers. OMP reads completions synchronously, so a scan comes first. */
+export type KnownSouls = MutableRef.MutableRef<readonly SoulManifest[]>;
+
+/** Reads the souls from disk into `knownSouls`. A failed scan is logged and keeps the old souls. */
+export function scanSouls(knownSouls: KnownSouls) {
+  return Effect.gen(function* () {
+    // NOTE: the shared loader lists only what it has cached, so a scan needs a loader of its own.
+    const loader = yield* SoulSpecLoader.make;
+    MutableRef.set(knownSouls, yield* loader.listSouls());
+  }).pipe(
+    Effect.catchCause((cause) =>
+      logWarning("commands", `Cannot list the souls: ${describeCause(cause)}`),
+    ),
+  );
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 // Command: /soul-list
 // ═══════════════════════════════════════════════════════════════════════════
@@ -86,10 +104,16 @@ function soulLineParts(soul: SoulManifest): { namePart: string; summary: string 
  * Register the `/soul-list` command.
  * Lists all available SoulSpec personas by name (level 1 metadata).
  */
-export function registerSoulListCommand(pi: ExtensionAPI, runtime: AppRuntime): void {
+export function registerSoulListCommand(
+  pi: ExtensionAPI,
+  runtime: AppRuntime,
+  knownSouls: KnownSouls,
+): void {
   pi.registerCommand("soul-list", {
     description: "List all available SoulSpec personas",
     handler: async (_args: string, ctx: ExtensionCommandContext) => {
+      await runtime.runPromise(scanSouls(knownSouls));
+
       const listSoulsPipeline = Effect.gen(function* () {
         const loader = yield* SoulSpecLoader;
         return yield* loader.listSouls();
@@ -100,7 +124,7 @@ export function registerSoulListCommand(pi: ExtensionAPI, runtime: AppRuntime): 
           onSuccess: (souls) => ({ _tag: "success" as const, souls }),
           onFailure: (cause) => ({
             _tag: "error" as const,
-            message: `Error listing souls: ${Cause.pretty(cause)}`,
+            message: `Error listing souls: ${describeCause(cause)}`,
           }),
         }),
       );
@@ -145,11 +169,15 @@ export function activateSoulPipeline(soulName: string, level: number) {
  * Register the `/soul` command.
  * Activate, deactivate, or get info about a soul.
  */
-export function registerSoulCommand(pi: ExtensionAPI, runtime: AppRuntime): void {
+export function registerSoulCommand(
+  pi: ExtensionAPI,
+  runtime: AppRuntime,
+  knownSouls: KnownSouls,
+): void {
   pi.registerCommand("soul", {
     description:
       "Activate a soul (/soul <name> [--level N]) or deactivate (/soul --clear, -c). Use /soul --help for details.",
-    getArgumentCompletions: async (prefix: string) => {
+    getArgumentCompletions: (prefix: string) => {
       // Only suggest --heartbeat flags when user is typing a flag (starts with --)
       if (prefix.startsWith("-")) {
         const flagCompletions = [];
@@ -199,18 +227,7 @@ export function registerSoulCommand(pi: ExtensionAPI, runtime: AppRuntime): void
         return flagCompletions;
       }
 
-      const listSoulsPipeline = Effect.gen(function* () {
-        const loader = yield* SoulSpecLoader;
-        return yield* loader.listSouls();
-      });
-
-      const result = await runtime.runPromise(
-        Effect.matchCause(listSoulsPipeline, {
-          onSuccess: (souls) => souls,
-          onFailure: (): SoulManifest[] => [],
-        }),
-      );
-      return result
+      return MutableRef.get(knownSouls)
         .filter((s) => s.name.startsWith(prefix))
         .map((s) => ({
           value: s.name,
@@ -219,6 +236,8 @@ export function registerSoulCommand(pi: ExtensionAPI, runtime: AppRuntime): void
         }));
     },
     handler: async (args: string, ctx: ExtensionCommandContext) => {
+      await runtime.runPromise(scanSouls(knownSouls));
+
       const parsed = parseSoulCommandArgs(args);
 
       if (parsed.action === "help") {
@@ -269,7 +288,7 @@ export function registerSoulCommand(pi: ExtensionAPI, runtime: AppRuntime): void
             onSuccess: (level) => ({ _tag: "success" as const, level }),
             onFailure: (cause) => ({
               _tag: "error" as const,
-              message: `Error updating heartbeat mode: ${Cause.pretty(cause)}`,
+              message: `Error updating heartbeat mode: ${describeCause(cause)}`,
             }),
           }),
         );
@@ -313,7 +332,7 @@ export function registerSoulCommand(pi: ExtensionAPI, runtime: AppRuntime): void
             onSuccess: () => ({ _tag: "success" as const }),
             onFailure: (cause) => ({
               _tag: "error" as const,
-              message: `Error deactivating soul: ${Cause.pretty(cause)}`,
+              message: `Error deactivating soul: ${describeCause(cause)}`,
             }),
           }),
         );
@@ -339,7 +358,7 @@ export function registerSoulCommand(pi: ExtensionAPI, runtime: AppRuntime): void
             onSuccess: (souls) => ({ _tag: "success" as const, souls }),
             onFailure: (cause) => ({
               _tag: "error" as const,
-              message: `Error listing souls: ${Cause.pretty(cause)}`,
+              message: `Error listing souls: ${describeCause(cause)}`,
             }),
           }),
         );
@@ -370,7 +389,7 @@ export function registerSoulCommand(pi: ExtensionAPI, runtime: AppRuntime): void
           }),
           onFailure: (cause) => ({
             _tag: "error" as const,
-            message: `Error activating soul: ${Cause.pretty(cause)}`,
+            message: `Error activating soul: ${describeCause(cause)}`,
           }),
         }),
       );
@@ -413,11 +432,17 @@ export function registerSoulCommand(pi: ExtensionAPI, runtime: AppRuntime): void
  * Register the `/soul-info` command.
  * Shows active soul details and optionally the full system prompt.
  */
-export function registerSoulInfoCommand(pi: ExtensionAPI, runtime: AppRuntime): void {
+export function registerSoulInfoCommand(
+  pi: ExtensionAPI,
+  runtime: AppRuntime,
+  knownSouls: KnownSouls,
+): void {
   pi.registerCommand("soul-info", {
     description:
       "Show active soul info: name, summary, path, level. Add --full (or -f) for the full system prompt.",
     handler: async (args: string, ctx: ExtensionCommandContext) => {
+      await runtime.runPromise(scanSouls(knownSouls));
+
       const showFull = args.trim() === "--full" || args.trim() === "-f";
 
       const describeSoulPipeline = Effect.gen(function* () {
@@ -447,7 +472,7 @@ export function registerSoulInfoCommand(pi: ExtensionAPI, runtime: AppRuntime): 
           onSuccess: (data) => data,
           onFailure: (cause) => ({
             _tag: "error" as const,
-            message: `Error getting soul info: ${Cause.pretty(cause)}`,
+            message: `Error getting soul info: ${describeCause(cause)}`,
           }),
         }),
       );
@@ -506,7 +531,7 @@ export function soulHeartbeatPipeline() {
 
     const loader = yield* SoulSpecLoader;
     const manifest = yield* loader.getSoul(soul.soul, soul.level);
-    const content = Option.fromNullable(manifest.heartbeatContent);
+    const content = Option.fromNullishOr(manifest.heartbeatContent);
     if (Option.isNone(content)) {
       return SoulHeartbeatResult.NoHeartbeatContent();
     }
@@ -521,18 +546,24 @@ export function soulHeartbeatPipeline() {
  * scheduler's hidden reminder payload. Ignores heartbeat mode; gated only by an
  * active, Level-3 soul with heartbeat content.
  */
-export function registerSoulHeartbeatCommand(pi: ExtensionAPI, runtime: AppRuntime): void {
+export function registerSoulHeartbeatCommand(
+  pi: ExtensionAPI,
+  runtime: AppRuntime,
+  knownSouls: KnownSouls,
+): void {
   pi.registerCommand("soul-heartbeat", {
     description:
       "Ground the active soul now: inject its heartbeat content on demand (independent of heartbeat mode).",
     handler: async (_args: string, ctx: ExtensionCommandContext) => {
+      await runtime.runPromise(scanSouls(knownSouls));
+
       const result = await runtime.runPromise(
         Effect.matchCause(soulHeartbeatPipeline(), {
           onSuccess: (data) => data,
           onFailure: (cause) =>
             ({
               _tag: "Error" as const,
-              message: `Error running manual heartbeat: ${Cause.pretty(cause)}`,
+              message: `Error running manual heartbeat: ${describeCause(cause)}`,
             }) as const,
         }),
       );

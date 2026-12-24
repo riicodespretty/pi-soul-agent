@@ -1,7 +1,19 @@
 import { describe, it, expect } from "@effect/vitest";
-import { beforeEach, vi } from "vitest";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import type { AppRuntime, HeartbeatMode } from "../src/types";
+import { MutableRef } from "effect";
+import { beforeEach, onTestFinished, vi } from "vitest";
+import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
+import { registerSoulCommand, registerSoulListCommand } from "../src/commands";
+import { registerBeforeAgentStartHandler, registerSessionStartHandler } from "../src/events";
+import { ActiveSoulPersistence } from "../src/persistence";
+import { makeRuntime, type AppRuntime } from "../src/runtime";
+import type { HeartbeatMode } from "../src/types";
+import {
+  createFakeHost,
+  createTestRuntime,
+  DEFAULT_SOURCE,
+  stubTempHome,
+  type MockSoulManifest,
+} from "./helpers";
 
 type Handler = (event: unknown, ctx: unknown) => Promise<void> | void;
 
@@ -210,5 +222,139 @@ describe("registerHeartbeatReminderHandler — activation-anchored scheduler", (
     const { firedAt, totalSends } = await driveSiblings(8);
     expect(firedAt).toEqual([7]);
     expect(totalSends).toBe(1);
+  });
+});
+
+const saveSoul = (runtime: AppRuntime, level: number) =>
+  runtime.runPromise(
+    ActiveSoulPersistence.use((persistence) => persistence.save(DEFAULT_SOURCE.name, level)),
+  );
+
+describe("registerSessionStartHandler", () => {
+  const startHost = (souls?: MockSoulManifest[]) => {
+    const host = createFakeHost();
+    const runtime = createTestRuntime(souls);
+    registerSessionStartHandler(host.pi, runtime, MutableRef.make([]));
+    return { host, runtime };
+  };
+  const autoLoaded = { message: "Soul auto-loaded: Senior DevOps Engineer", level: "info" };
+
+  it("shows that the saved soul is loaded when a session starts", async () => {
+    const { host, runtime } = startHost();
+    await saveSoul(runtime, 3);
+
+    await host.emit("session_start");
+
+    expect(host.notices).toEqual([autoLoaded]);
+  });
+
+  it("shows it again when the user switches to a new session, and not on resume or fork", async () => {
+    const { host, runtime } = startHost();
+    await saveSoul(runtime, 3);
+    await host.emit("session_start");
+
+    await host.emit("session_switch", { reason: "resume" });
+    await host.emit("session_switch", { reason: "fork" });
+    expect(host.notices).toEqual([autoLoaded]);
+
+    await host.emit("session_switch", { reason: "new" });
+    expect(host.notices).toEqual([autoLoaded, autoLoaded]);
+  });
+
+  it("counts the available souls when none is saved", async () => {
+    const { host } = startHost([{ name: "alpha" }, { name: "beta" }]);
+
+    await host.emit("session_start");
+
+    expect(host.notices).toEqual([
+      { message: "Souls available (2). Use /soul <name> to activate one.", level: "info" },
+    ]);
+  });
+
+  it("still lists every soul after one of them is activated", async () => {
+    const { host, runtime } = startHost([{ name: "alpha" }, { name: "beta" }]);
+    registerSoulCommand(host.pi, runtime, MutableRef.make([]));
+    registerSoulListCommand(host.pi, runtime, MutableRef.make([]));
+    await host.emit("session_start");
+    await host.run("soul", "alpha");
+
+    await host.run("soul-list");
+
+    expect(host.notices.at(-1)?.message).toMatch(/^alpha [^]*\nbeta /);
+  });
+
+  it("tells a user without souls how to add one, as information and not as an error", async () => {
+    const { host } = startHost([]);
+
+    await host.emit("session_start");
+
+    expect(host.notices).toEqual([
+      {
+        message: "No souls found. Create a souls/ directory with soul.json files.",
+        level: "info",
+      },
+    ]);
+  });
+
+  it("loads the saved soul when a search folder is missing, and logs the failed scan to the host", async () => {
+    stubTempHome({
+      ".openclaw/souls/clawsouls/zen/soul.json": JSON.stringify({ displayName: "Zen" }),
+      ".openclaw/souls/clawsouls/zen/SOUL.md": "Breathe.",
+      ".pi/agent/.active-soul.json": JSON.stringify({ soul: "zen", level: 2, updatedAt: 1 }),
+    });
+    const consoleLog = vi.spyOn(console, "log").mockImplementation(() => {});
+    onTestFinished(() => consoleLog.mockRestore());
+    const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    const host = createFakeHost();
+    registerSessionStartHandler(host.pi, makeRuntime(logger), MutableRef.make([]));
+
+    await host.emit("session_start");
+
+    expect(host.notices).toEqual([{ message: "Soul auto-loaded: Zen", level: "info" }]);
+    expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining(".pi/agent/souls"),
+      {},
+    );
+    expect(consoleLog).not.toHaveBeenCalled();
+  });
+});
+
+describe("registerBeforeAgentStartHandler", () => {
+  const prompt = { reason: "prompt", prompt: "hi" };
+
+  it("adds the soul as a block of its own after the blocks of the host", async () => {
+    const host = createFakeHost();
+    const runtime = createTestRuntime([
+      {
+        name: DEFAULT_SOURCE.name,
+        contents: { "SOUL.md": "Be brief.", "IDENTITY.md": "I am Ops." },
+      },
+    ]);
+    registerBeforeAgentStartHandler(host.pi, runtime);
+    await saveSoul(runtime, 2);
+    const systemPrompt = ["You are a coding agent.", "Follow the rules."];
+
+    const results = await host.emit("before_agent_start", { ...prompt, systemPrompt });
+
+    expect(results).toEqual([
+      {
+        systemPrompt: [
+          "You are a coding agent.",
+          "Follow the rules.",
+          "\n\n── Personality\n\nBe brief.\n\n── Identity\n\nI am Ops.",
+        ],
+      },
+    ]);
+    expect(systemPrompt).toEqual(["You are a coding agent.", "Follow the rules."]);
+  });
+
+  it("leaves the system prompt alone without a soul", async () => {
+    const host = createFakeHost();
+    registerBeforeAgentStartHandler(host.pi, createTestRuntime());
+
+    const results = await host.emit("before_agent_start", { ...prompt, systemPrompt: ["A", "B"] });
+
+    expect(results).toEqual([undefined]);
+    expect(host.notices).toEqual([]);
   });
 });

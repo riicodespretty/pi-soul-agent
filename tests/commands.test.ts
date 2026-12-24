@@ -1,16 +1,31 @@
 import { describe, it, expect } from "@effect/vitest";
-import { Effect, Layer, Option } from "effect";
-import { FileSystem } from "@effect/platform";
+import { Cause, Effect, Layer, MutableRef, Option } from "effect";
+import { FileSystem } from "effect/FileSystem";
 import { layer as NodePathLayer } from "@effect/platform-node/NodePath";
 import {
   parseSoulCommandArgs,
   heartbeatLevelNotice,
   activateSoulPipeline,
+  registerSoulCommand,
+  registerSoulHeartbeatCommand,
+  registerSoulInfoCommand,
+  registerSoulListCommand,
   soulHeartbeatPipeline,
 } from "../src/commands";
+import { SoulLoadError } from "../src/errors";
+import { registerSessionStartHandler } from "../src/events";
+import { describeCause } from "../src/helpers/notify-ui";
 import { SoulSpecLoader } from "../src/loader";
 import { ActiveSoulPersistence } from "../src/persistence";
-import { createMockFsLayer, DEFAULT_SOURCE } from "./helpers";
+import { makeRuntime, type AppRuntime } from "../src/runtime";
+import type { SoulManifest } from "../src/types";
+import {
+  createFakeHost,
+  createMockFsLayer,
+  createTestRuntime,
+  DEFAULT_SOURCE,
+  stubTempHome,
+} from "./helpers";
 import { expandHome } from "../src/services/soul-fs";
 import { vi } from "vitest";
 
@@ -155,8 +170,8 @@ describe("parseSoulCommandArgs", () => {
 // ═══════════════════════════════════════════════════════════════════════════
 
 /** Shared layer stack for tests that need SoulSpecLoader + ActiveSoulPersistence. */
-const fullTestLayer = Layer.fresh(SoulSpecLoader.Default).pipe(
-  Layer.provideMerge(Layer.fresh(ActiveSoulPersistence.Default)),
+const fullTestLayer = Layer.fresh(SoulSpecLoader.layer).pipe(
+  Layer.provideMerge(Layer.fresh(ActiveSoulPersistence.layer)),
   Layer.provideMerge(createMockFsLayer()),
   Layer.provideMerge(NodePathLayer),
 );
@@ -184,7 +199,7 @@ const activateEffect = (soulName: string, level: number) =>
 describe("listSoulsPipeline", () => {
   it.effect("returns manifests with real loader and mock FS", () =>
     listSoulsEffect.pipe(
-      Effect.provide(Layer.fresh(SoulSpecLoader.Default)),
+      Effect.provide(Layer.fresh(SoulSpecLoader.layer)),
       Effect.provide(createMockFsLayer()),
       Effect.provide(NodePathLayer),
       Effect.flatMap((manifests) =>
@@ -199,7 +214,7 @@ describe("listSoulsPipeline", () => {
 
   it.effect("fails with SoulLoadError when no souls configured", () =>
     Effect.flip(listSoulsEffect).pipe(
-      Effect.provide(Layer.fresh(SoulSpecLoader.Default)),
+      Effect.provide(Layer.fresh(SoulSpecLoader.layer)),
       Effect.provide(createMockFsLayer([])),
       Effect.provide(NodePathLayer),
       Effect.flatMap((err) =>
@@ -214,8 +229,8 @@ describe("listSoulsPipeline", () => {
 describe("deactivateSoulPipeline", () => {
   it.effect("clears persistence with real services and mock FS", () =>
     deactivateEffect.pipe(
-      Effect.provide(Layer.fresh(SoulSpecLoader.Default)),
-      Effect.provide(Layer.fresh(ActiveSoulPersistence.Default)),
+      Effect.provide(Layer.fresh(SoulSpecLoader.layer)),
+      Effect.provide(Layer.fresh(ActiveSoulPersistence.layer)),
       Effect.provide(createMockFsLayer()),
       Effect.provide(NodePathLayer),
       Effect.flatMap(() =>
@@ -255,8 +270,8 @@ describe("activateSoulPipeline", () => {
 
   it.effect("fails with SoulLoadError when soul not found", () =>
     Effect.flip(activateEffect("ghost-soul", 1)).pipe(
-      Effect.provide(Layer.fresh(SoulSpecLoader.Default)),
-      Effect.provide(Layer.fresh(ActiveSoulPersistence.Default)),
+      Effect.provide(Layer.fresh(SoulSpecLoader.layer)),
+      Effect.provide(Layer.fresh(ActiveSoulPersistence.layer)),
       Effect.provide(createMockFsLayer([])),
       Effect.provide(NodePathLayer),
       Effect.flatMap((err) =>
@@ -365,8 +380,8 @@ describe("setHeartbeatPipeline (persist-and-warn on sub-Level-3 soul)", () => {
 });
 
 describe("activateSoulPipeline (no cross-soul heartbeatMode inheritance)", () => {
-  const twoSoulLayer = Layer.fresh(SoulSpecLoader.Default).pipe(
-    Layer.provideMerge(Layer.fresh(ActiveSoulPersistence.Default)),
+  const twoSoulLayer = Layer.fresh(SoulSpecLoader.layer).pipe(
+    Layer.provideMerge(Layer.fresh(ActiveSoulPersistence.layer)),
     Layer.provideMerge(createMockFsLayer([{ name: "soul-a" }, { name: "soul-b" }])),
     Layer.provideMerge(NodePathLayer),
   );
@@ -410,8 +425,8 @@ describe("soulHeartbeatPipeline (manual grounding of the active soul)", () => {
   ];
 
   const mkLayer = (souls: Parameters<typeof createMockFsLayer>[0]) =>
-    Layer.fresh(SoulSpecLoader.Default).pipe(
-      Layer.provideMerge(Layer.fresh(ActiveSoulPersistence.Default)),
+    Layer.fresh(SoulSpecLoader.layer).pipe(
+      Layer.provideMerge(Layer.fresh(ActiveSoulPersistence.layer)),
       Layer.provideMerge(createMockFsLayer(souls)),
       Layer.provideMerge(NodePathLayer),
     );
@@ -481,10 +496,152 @@ describe("soulHeartbeatPipeline (manual grounding of the active soul)", () => {
   );
 });
 
+const startHost = (runtime: AppRuntime) => {
+  const host = createFakeHost();
+  const knownSouls = MutableRef.make<readonly SoulManifest[]>([]);
+  registerSoulListCommand(host.pi, runtime, knownSouls);
+  registerSoulCommand(host.pi, runtime, knownSouls);
+  registerSoulInfoCommand(host.pi, runtime, knownSouls);
+  registerSoulHeartbeatCommand(host.pi, runtime, knownSouls);
+  registerSessionStartHandler(host.pi, runtime, knownSouls);
+  return host;
+};
+
+describe("tab completion of /soul", () => {
+  const souls = [
+    { name: "alpha", displayName: "Alpha", disclosure: { summary: "First soul" } },
+    { name: "beta", displayName: "Beta", disclosure: undefined, description: "Second soul" },
+  ];
+  const alpha = { value: "alpha", label: "Alpha", description: "First soul" };
+  const beta = { value: "beta", label: "Beta", description: "Second soul" };
+
+  it("answers with an array of flags, before any soul was listed", () => {
+    const host = startHost(createTestRuntime(souls));
+
+    expect(host.complete("soul", "--c")).toEqual([
+      { value: "--clear", label: "--clear, -c", description: "Deactivate current soul" },
+    ]);
+    expect(host.complete("soul", "--heartbeat ")).toEqual([
+      { value: "--heartbeat lite", label: "lite", description: "Every 6 turns" },
+      {
+        value: "--heartbeat full",
+        label: "full",
+        description: "Ramp then plateau: 6, 18, 36, 108, then every 108",
+      },
+      { value: "--heartbeat off", label: "off", description: "Disable heartbeat reminders" },
+    ]);
+  });
+
+  it("answers with an array of the souls that the session start has listed", async () => {
+    const host = startHost(createTestRuntime(souls));
+    expect(host.complete("soul", "")).toEqual([]);
+
+    await host.emit("session_start");
+
+    expect(host.complete("soul", "")).toEqual([alpha, beta]);
+    expect(host.complete("soul", "be")).toEqual([beta]);
+    expect(host.complete("soul", "zzz")).toEqual([]);
+  });
+
+  it.each([
+    { command: "soul", args: "alpha" },
+    { command: "soul-list", args: "" },
+    { command: "soul-info", args: "" },
+    { command: "soul-heartbeat", args: "" },
+  ])("offers every soul after /$command $args", async ({ command, args }) => {
+    const host = startHost(createTestRuntime(souls));
+
+    await host.run(command, args);
+
+    expect(host.complete("soul", "")).toEqual([alpha, beta]);
+  });
+});
+
+describe.each([
+  { fault: "broken JSON", manifest: "{ not json", reason: /\/broken\/soul\.json/ },
+  { fault: "an invalid field", manifest: '{ "specVersion": 5 }', reason: /specVersion/ },
+])("a soul with $fault in its manifest", ({ manifest, reason }) => {
+  const souls = [{ name: "alpha" }, { name: "broken", contents: { "soul.json": manifest } }];
+
+  it("does not stop the start of a session with a saved soul", async () => {
+    const runtime = createTestRuntime(souls);
+    const host = startHost(runtime);
+    await runtime.runPromise(
+      ActiveSoulPersistence.use((persistence) => persistence.save("alpha", 2)),
+    );
+
+    await host.emit("session_start");
+
+    expect(host.notices).toEqual([
+      { message: "Soul auto-loaded: Senior DevOps Engineer", level: "info" },
+    ]);
+  });
+
+  it("is named when a session starts without a saved soul", async () => {
+    const host = startHost(createTestRuntime(souls));
+
+    await host.emit("session_start");
+
+    expect(host.notices).toEqual([
+      { message: expect.stringMatching(/^Error in session_start: /), level: "error" },
+    ]);
+    expect(host.notices[0].message).toMatch(reason);
+  });
+
+  it("is named by /soul-list, although the scan for the completions reads it first", async () => {
+    const host = startHost(createTestRuntime(souls));
+
+    await host.run("soul-list");
+
+    expect(host.notices).toEqual([
+      { message: expect.stringMatching(/^Error listing souls: /), level: "error" },
+    ]);
+    expect(host.notices[0].message).toMatch(reason);
+  });
+});
+
+describe("error notices", () => {
+  it("show the error and the extension's own stack frames, without nested causes", async () => {
+    stubTempHome({ ".pi/agent/souls/hollow/soul.json": JSON.stringify({ name: "hollow" }) });
+    const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    const host = startHost(makeRuntime(logger));
+
+    await host.run("soul", "hollow");
+
+    expect(host.notices).toEqual([{ message: expect.any(String), level: "error" }]);
+    const [headline, ...frames] = host.notices[0].message.split("\n");
+    expect(headline).toMatch(
+      /^Error activating soul: SoulLoadError: Failed to read .*\/hollow\/SOUL\.md$/,
+    );
+    expect(frames).not.toHaveLength(0);
+    for (const frame of frames) expect(frame).toMatch(/^ {4}at .*\/src\/loader\.ts:\d+:\d+\)?$/);
+  });
+
+  it("name the error once when Bun leaves its class name out of the stack", () => {
+    const error = new SoulLoadError({
+      message: 'Expected string\n  at ["name"]',
+      cause: new Error("inner"),
+    });
+    error.stack = [
+      'Error: Expected string\n  at ["name"]',
+      "    at soulLoadError (/plugin/src/loader.ts:22:14)",
+      "    at runLoop (/plugin/node_modules/effect/dist/internal/effect.js:526:90)",
+      "    at runInAsyncScope (node:async_hooks:210:23)",
+    ].join("\n");
+
+    expect(describeCause(Cause.fail(error))).toBe(
+      [
+        'SoulLoadError: Expected string\n  at ["name"]',
+        "    at soulLoadError (/plugin/src/loader.ts:22:14)",
+      ].join("\n"),
+    );
+  });
+});
+
 describe("ActiveSoulPersistence.load — Schema validation at the JSON boundary", () => {
   it.effect("wrong-shape but syntactically-valid active-soul JSON is rejected as Option.none", () =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
+      const fs = yield* FileSystem;
       const filePath = yield* expandHome("~/.pi/agent/.active-soul.json");
       yield* fs.writeFileString(filePath, JSON.stringify({ soul: 123, level: "three" }));
 

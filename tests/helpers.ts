@@ -1,8 +1,15 @@
-import { Effect } from "effect";
-import { FileSystem } from "@effect/platform";
-import { SystemError } from "@effect/platform/Error";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { Effect, Layer, Logger, ManagedRuntime } from "effect";
+import { onTestFinished, vi } from "vitest";
+import * as FileSystem from "effect/FileSystem";
+import { systemError } from "effect/PlatformError";
 import { layer as NodePathLayer } from "@effect/platform-node/NodePath";
-import { SOUL_SEARCH_PATHS } from "../src/loader";
+import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
+import { SOUL_SEARCH_PATHS, SoulSpecLoader } from "../src/loader";
+import { ActiveSoulPersistence } from "../src/persistence";
+import type { AppRuntime } from "../src/runtime";
 import { expandHome, parseManifest } from "../src/services/soul-fs";
 import type { DeepPartial, SoulFiles, SoulManifest, SoulManifestData } from "../src/types";
 
@@ -63,13 +70,90 @@ export const DEFAULT_SOURCE: SoulManifestData = {
 export const MOCK_SOUL_MANIFEST: SoulManifest = parseManifest(DEFAULT_SOURCE);
 
 const enoent = (method: string, path: string) =>
-  new SystemError({
+  systemError({
+    _tag: "NotFound",
     module: "FileSystem",
     method,
-    reason: "NotFound",
     description: "No such file or directory",
     pathOrDescriptor: path,
   });
+
+type EventHandler = (event: unknown, ctx: unknown) => unknown;
+type CommandOptions = Parameters<ExtensionAPI["registerCommand"]>[1];
+
+/** One fake OMP session. It records what the user sees and what the model receives. */
+export function createFakeHost() {
+  const handlers = new Map<string, EventHandler[]>();
+  const commands = new Map<string, CommandOptions>();
+  const notices: { message: string; level: string }[] = [];
+  const sent: unknown[] = [];
+
+  const api: unknown = {
+    on(event: string, handler: EventHandler) {
+      handlers.set(event, [...(handlers.get(event) ?? []), handler]);
+    },
+    registerCommand(name: string, options: CommandOptions) {
+      commands.set(name, options);
+    },
+    sendMessage(message: unknown) {
+      sent.push(message);
+    },
+  };
+  const context: unknown = {
+    hasUI: true,
+    ui: {
+      notify(message: string, level: string) {
+        notices.push({ message, level });
+      },
+    },
+  };
+  const commandContext = context as Parameters<CommandOptions["handler"]>[1];
+  const pi = api as ExtensionAPI;
+
+  return {
+    pi,
+    notices,
+    sent,
+    /** Sends an event to its handlers in order and returns their results. */
+    async emit(event: string, payload: object = {}) {
+      const results: unknown[] = [];
+      for (const handler of handlers.get(event) ?? []) {
+        results.push(await handler({ type: event, ...payload }, context));
+      }
+      return results;
+    },
+    async run(command: string, args = "") {
+      await commands.get(command)?.handler(args, commandContext);
+    },
+    complete(command: string, prefix: string) {
+      return commands.get(command)?.getArgumentCompletions?.(prefix);
+    },
+  };
+}
+
+/** The services of one extension instance over the mock file system. It writes no logs. */
+export function createTestRuntime(souls?: MockSoulManifest[]): AppRuntime {
+  return ManagedRuntime.make(
+    Layer.mergeAll(SoulSpecLoader.layer, ActiveSoulPersistence.layer).pipe(
+      Layer.provideMerge(Layer.mergeAll(createMockFsLayer(souls), NodePathLayer, Logger.layer([]))),
+    ),
+  );
+}
+
+/** Points `HOME` to a new temporary folder that holds `files`, until the test ends. */
+export function stubTempHome(files: Record<string, string>) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "pi-soul-agent-"));
+  for (const [file, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(home, file)), { recursive: true });
+    fs.writeFileSync(path.join(home, file), text);
+  }
+  const previousHome = process.env.HOME;
+  vi.stubEnv("HOME", home);
+  onTestFinished(() => {
+    vi.stubEnv("HOME", previousHome);
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+}
 
 export function createMockFsLayer(souls: MockSoulManifest[] = [MOCK_SOUL_MANIFEST]) {
   const expand = (p: string) => Effect.runSync(Effect.provide(expandHome(p), NodePathLayer));

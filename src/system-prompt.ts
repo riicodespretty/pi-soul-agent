@@ -1,5 +1,4 @@
 import type { SoulManifest } from "./types";
-import { Environment, InteractionMode } from "./types";
 import { Option } from "effect";
 
 export function buildSystemPrompt(manifest: SoulManifest, level: number = 2): string {
@@ -11,7 +10,7 @@ export function buildSystemPrompt(manifest: SoulManifest, level: number = 2): st
     minLevel: number = 1,
     guard: boolean = true,
   ) =>
-    Option.fromNullable(content).pipe(
+    Option.fromNullishOr(content).pipe(
       Option.filter(() => level >= minLevel && guard),
       Option.map((c) => parts.push(`${prefix}${c}`)),
     );
@@ -45,7 +44,7 @@ export function buildSystemPrompt(manifest: SoulManifest, level: number = 2): st
 
   /** Format hardware constraints to a capabilities string, or null if none. */
   const formatHardwareCaps = (hc: SoulManifest["hardwareConstraints"]): string | null =>
-    Option.fromNullable(hc).pipe(
+    Option.fromNullishOr(hc).pipe(
       Option.map((hc) => {
         const { hasDisplay, hasSpeaker, hasMicrophone, hasCamera } = hc;
         return [
@@ -60,7 +59,7 @@ export function buildSystemPrompt(manifest: SoulManifest, level: number = 2): st
       Option.getOrElse(() => null),
     );
 
-  const envActive = manifest.environment !== Environment.VIRTUAL;
+  const envActive = manifest.environment !== "virtual";
 
   push(`\n\n── Environment\n`, `You are an **${manifest.environment}** agent.`, 1, envActive);
 
@@ -68,7 +67,7 @@ export function buildSystemPrompt(manifest: SoulManifest, level: number = 2): st
     "\nPrimary interaction mode: ",
     manifest.interactionMode,
     1,
-    envActive && manifest.interactionMode !== InteractionMode.TEXT,
+    envActive && manifest.interactionMode !== "text",
   );
 
   push("\nHardware: ", formatHardwareCaps(manifest.hardwareConstraints), 1, envActive);

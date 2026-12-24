@@ -1,10 +1,10 @@
-import { Cause, Effect, Option, Schema as S } from "effect";
-import { FileSystem } from "@effect/platform/FileSystem";
+import { Cause, Context, Effect, Layer, Option, Schema as S } from "effect";
+import { FileSystem } from "effect/FileSystem";
+import { Path } from "effect/Path";
 import { ActiveSoulSchema, type ActiveSoul, type HeartbeatMode } from "./types";
 import { FileSystemError } from "./errors";
 import { expandHome, readJsonFile } from "./services/soul-fs";
 import { logError } from "./logger";
-import { Path } from "@effect/platform/Path";
 
 const ACTIVE_SOUL_PATH = "~/.pi/agent/.active-soul.json";
 
@@ -12,10 +12,10 @@ function persistenceError(message: string, cause?: unknown): FileSystemError {
   return new FileSystemError({ message, cause });
 }
 
-export class ActiveSoulPersistence extends Effect.Service<ActiveSoulPersistence>()(
+export class ActiveSoulPersistence extends Context.Service<ActiveSoulPersistence>()(
   "app/ActiveSoulPersistence",
   {
-    effect: Effect.gen(function* () {
+    make: Effect.gen(function* () {
       const fs = yield* FileSystem;
 
       const save = (soulName: string, level: number, heartbeatMode?: HeartbeatMode) =>
@@ -25,7 +25,7 @@ export class ActiveSoulPersistence extends Effect.Service<ActiveSoulPersistence>
 
           yield* fs
             .makeDirectory(path.dirname(filePath), { recursive: true })
-            .pipe(Effect.catchAll(() => Effect.void));
+            .pipe(Effect.catch(() => Effect.void));
 
           const data: ActiveSoul = {
             soul: soulName,
@@ -35,7 +35,7 @@ export class ActiveSoulPersistence extends Effect.Service<ActiveSoulPersistence>
           };
           yield* fs.writeFileString(filePath, JSON.stringify(data, null, 2));
         }).pipe(
-          Effect.catchAll((cause) =>
+          Effect.catch((cause) =>
             Effect.fail(persistenceError("Failed to save active soul", cause)),
           ),
         );
@@ -50,7 +50,7 @@ export class ActiveSoulPersistence extends Effect.Service<ActiveSoulPersistence>
           const parsed = yield* readJsonFile(fs, filePath);
           return S.decodeUnknownOption(ActiveSoulSchema)(parsed);
         }).pipe(
-          Effect.catchAll((cause) =>
+          Effect.catch((cause) =>
             Effect.fail(persistenceError("Failed to load active soul", cause)),
           ),
         );
@@ -61,7 +61,7 @@ export class ActiveSoulPersistence extends Effect.Service<ActiveSoulPersistence>
 
           yield* fs.remove(filePath);
         }).pipe(
-          Effect.catchAll((cause) =>
+          Effect.catch((cause) =>
             Effect.fail(persistenceError("Failed to clear active soul", cause)),
           ),
         );
@@ -78,14 +78,14 @@ export class ActiveSoulPersistence extends Effect.Service<ActiveSoulPersistence>
           const filePath = yield* expandHome(ACTIVE_SOUL_PATH);
           yield* fs.writeFileString(filePath, JSON.stringify(data, null, 2));
         }).pipe(
-          Effect.catchAll((cause) =>
+          Effect.catch((cause) =>
             Effect.fail(persistenceError("Failed to update heartbeat mode", cause)),
           ),
         );
 
       return { save, load, clear, updateHeartbeatMode } as const;
     }).pipe(
-      Effect.catchAllDefect((defect) =>
+      Effect.catchDefect((defect) =>
         Effect.gen(function* () {
           const defectDesc = Cause.pretty(Cause.die(defect));
           yield* logError("persistence", "Defect in ActiveSoulPersistence", defectDesc);
@@ -98,6 +98,7 @@ export class ActiveSoulPersistence extends Effect.Service<ActiveSoulPersistence>
         }),
       ),
     ),
-    dependencies: [],
   },
-) {}
+) {
+  static readonly layer = Layer.effect(this, this.make);
+}

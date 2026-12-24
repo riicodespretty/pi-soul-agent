@@ -1,10 +1,35 @@
-import { Effect, Layer, Logger, LogLevel } from "effect";
+import { Effect, Layer, Logger, References } from "effect";
+import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 
 const DEBUG_ENABLED = typeof process !== "undefined" && process.env?.PI_EXTENSIONS_DEBUG === "1";
 
-export const LoggerLayer: Layer.Layer<never, never, never> = DEBUG_ENABLED
-  ? Logger.minimumLogLevel(LogLevel.Debug)
-  : Logger.minimumLogLevel(LogLevel.Info);
+/** The part of `pi.logger` that receives Effect logs. */
+export type HostLogger = Pick<ExtensionAPI["logger"], "debug" | "error" | "info" | "warn">;
+
+/** Sends Effect logs to the host's log file instead of the console. */
+export const loggerLayer = (logger: HostLogger) =>
+  Layer.merge(
+    Logger.layer([
+      Logger.make((options) => {
+        const { message, annotations, cause } = Logger.formatStructured.log(options);
+        const text = String(message);
+        const context = cause ? { ...annotations, cause } : annotations;
+
+        switch (options.logLevel) {
+          case "Fatal":
+          case "Error":
+            return logger.error(text, context);
+          case "Warn":
+            return logger.warn(text, context);
+          case "Info":
+            return logger.info(text, context);
+          default:
+            return logger.debug(text, context);
+        }
+      }),
+    ]),
+    Layer.succeed(References.MinimumLogLevel, DEBUG_ENABLED ? "Debug" : "Info"),
+  );
 
 const log = (logFn: typeof Effect.logDebug, module: string, message: string, ...args: unknown[]) =>
   args.length > 0

@@ -1,13 +1,13 @@
 import { Effect, Option, Predicate, Schema as S } from "effect";
-import { FileSystem } from "@effect/platform/FileSystem";
-import { Path } from "@effect/platform/Path";
+import type { FileSystem } from "effect/FileSystem";
+import { Path } from "effect/Path";
 import os from "node:os";
 import { SoulManifestDataSchema, type SoulManifest } from "../types";
 import { FileSystemError, ManifestParseError } from "../errors";
 
 export function resolveOsHomeDir(env: NodeJS.ProcessEnv) {
   return Option.getOrElse(
-    Option.firstSomeOf([Option.fromNullable(env.HOME), Option.fromNullable(env.USERPROFILE)]),
+    Option.firstSomeOf([Option.fromNullishOr(env.HOME), Option.fromNullishOr(env.USERPROFILE)]),
     () => os.homedir(),
   );
 }
@@ -21,7 +21,7 @@ export function expandHome(p: string) {
 }
 
 export function parseManifest(raw: unknown): SoulManifest {
-  if (!Predicate.isRecord(raw)) {
+  if (!Predicate.isObject(raw)) {
     return decodeOrThrow(SoulManifestDataSchema, raw);
   }
 
@@ -37,7 +37,7 @@ export function parseManifest(raw: unknown): SoulManifest {
   });
 }
 
-function decodeOrThrow<A, I>(schema: S.Schema<A, I, never>, input: unknown): A {
+function decodeOrThrow<A>(schema: S.Decoder<A>, input: unknown): A {
   try {
     return S.decodeUnknownSync(schema)(input);
   } catch (cause: unknown) {

@@ -1,5 +1,5 @@
-import { Cause, Effect, Option, Ref } from "effect";
-import { FileSystem } from "@effect/platform/FileSystem";
+import { Cause, Context, Effect, Layer, Ref } from "effect";
+import { FileSystem } from "effect/FileSystem";
 import type { SoulManifest, WritableSoulManifestProps } from "./types";
 import { NoSoulsFoundError, SoulNotFoundError, SoulLoadError } from "./errors";
 import { expandHome, parseManifest, readJsonFile, readTextFile } from "./services/soul-fs";
@@ -33,10 +33,10 @@ const remapToSoulLoadError = <
   self: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, SoulLoadError, R> =>
   self.pipe(
-    Effect.catchAll((e) => {
+    Effect.catch((e) => {
       // Passthrough already-wrapped SoulLoadError (from loadSoul)
       if (e instanceof SoulLoadError) return Effect.fail(e);
-      return Effect.fail(soulLoadError(e.message, e.cause));
+      return Effect.fail(soulLoadError(e.message, e.cause ?? e));
     }),
   );
 
@@ -60,8 +60,8 @@ export function filterByLevel(manifest: SoulManifest, level: number): SoulManife
   return result;
 }
 
-export class SoulSpecLoader extends Effect.Service<SoulSpecLoader>()("app/SoulSpecLoader", {
-  effect: Effect.gen(function* () {
+export class SoulSpecLoader extends Context.Service<SoulSpecLoader>()("app/SoulSpecLoader", {
+  make: Effect.gen(function* () {
     const fs = yield* FileSystem;
     const cache = yield* Ref.make<Map<string, CacheEntry>>(new Map());
 
@@ -117,17 +117,13 @@ export class SoulSpecLoader extends Effect.Service<SoulSpecLoader>()("app/SoulSp
           filename: string | undefined,
           minLevel: number,
         ) =>
-          Option.fromNullable(filename).pipe(
-            Option.filter((f) => Boolean(f) && level >= minLevel),
-            Effect.transposeMapOption((f) => readTextFile(fs, `${soulPath}/${f}`)),
-            Effect.flatMap((opt) =>
-              Option.isSome(opt)
-                ? Effect.sync(() => {
-                    manifest[key] = opt.value;
-                  })
-                : Effect.void,
-            ),
-          );
+          filename && level >= minLevel
+            ? readTextFile(fs, `${soulPath}/${filename}`).pipe(
+                Effect.map((content) => {
+                  manifest[key] = content;
+                }),
+              )
+            : Effect.void;
 
         // Level 1 content
         yield* readAndSet("avatarPath", manifest.files.avatar, 1);
@@ -152,7 +148,7 @@ export class SoulSpecLoader extends Effect.Service<SoulSpecLoader>()("app/SoulSp
         });
 
         return filterByLevel(manifest, level);
-      }).pipe(Effect.catchAll((e) => Effect.fail(soulLoadError(e.message, e.cause))));
+      }).pipe(Effect.catch((e) => Effect.fail(soulLoadError(e.message, e.cause))));
     };
 
     /**
@@ -237,7 +233,7 @@ export class SoulSpecLoader extends Effect.Service<SoulSpecLoader>()("app/SoulSp
       resolveSoulPath,
     } as const;
   }).pipe(
-    Effect.catchAllDefect((defect) =>
+    Effect.catchDefect((defect) =>
       Effect.gen(function* () {
         const defectDesc = Cause.pretty(Cause.die(defect));
         yield* logError("loader", "Defect in SoulSpecLoader", defectDesc);
@@ -247,4 +243,6 @@ export class SoulSpecLoader extends Effect.Service<SoulSpecLoader>()("app/SoulSp
       }),
     ),
   ),
-}) {}
+}) {
+  static readonly layer = Layer.effect(this, this.make);
+}

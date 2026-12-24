@@ -1,17 +1,13 @@
-import { Cause, Effect, Option, pipe } from "effect";
-import { FileSystem } from "@effect/platform/FileSystem";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import type { AppRuntime } from "./types";
-import { SOUL_SEARCH_PATHS, SoulSpecLoader } from "./loader";
+import { Effect, Option, pipe } from "effect";
+import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
+import { scanSouls, type KnownSouls } from "./commands";
+import { NoSoulsFoundError } from "./errors";
+import type { AppRuntime } from "./runtime";
+import { SoulSpecLoader } from "./loader";
 import { ActiveSoulPersistence } from "./persistence";
-import { expandHome } from "./services/soul-fs";
 import { buildSystemPrompt } from "./system-prompt";
 import { renderHeartbeatNotice } from "./heartbeat-notice";
-import { notifyUI } from "./helpers/notify-ui";
-
-interface ResourcesDiscoverResult {
-  promptPaths?: string[];
-}
+import { describeCause, notifyUI } from "./helpers/notify-ui";
 
 const _heartbeatCoordinator = { servicedKey: null as string | null };
 
@@ -44,7 +40,7 @@ export function registerHeartbeatReminderHandler(pi: ExtensionAPI, runtime: AppR
 
       const loader = yield* SoulSpecLoader;
       const manifest = yield* loader.getSoul(soul.soul, soul.level);
-      const content = Option.fromNullable(manifest.heartbeatContent);
+      const content = Option.fromNullishOr(manifest.heartbeatContent);
 
       return {
         present: true as const,
@@ -59,7 +55,7 @@ export function registerHeartbeatReminderHandler(pi: ExtensionAPI, runtime: AppR
         onSuccess: (value) => ({ _tag: "success" as const, ...value }),
         onFailure: (cause) => ({
           _tag: "error" as const,
-          message: `Heartbeat reminder error: ${Cause.pretty(cause)}`,
+          message: `Heartbeat reminder error: ${describeCause(cause)}`,
         }),
       }),
     );
@@ -120,14 +116,17 @@ export function registerHeartbeatReminderHandler(pi: ExtensionAPI, runtime: AppR
 // ═══════════════════════════════════════════════════════════════════════════
 
 /**
- * Register the `session_start` event handler.
- * Checks for a persisted active soul and preloads it on startup/new sessions.
+ * Register the handlers for a started session and for a switch to a new one.
+ * Lists the souls for tab completion, and preloads the persisted active soul.
  */
-export function registerSessionStartHandler(pi: ExtensionAPI, runtime: AppRuntime): void {
-  pi.on("session_start", async (event, ctx) => {
-    if (event.reason !== "startup" && event.reason !== "new") return;
-
+export function registerSessionStartHandler(
+  pi: ExtensionAPI,
+  runtime: AppRuntime,
+  knownSouls: KnownSouls,
+): void {
+  const preloadSoul = async (ctx: ExtensionContext) => {
     const preloadPipeline = Effect.gen(function* () {
+      yield* scanSouls(knownSouls);
       const persistence = yield* ActiveSoulPersistence;
       const activeSoul = yield* persistence.load();
 
@@ -138,7 +137,12 @@ export function registerSessionStartHandler(pi: ExtensionAPI, runtime: AppRuntim
         notifyUI(ctx, `Soul auto-loaded: ${result.displayName}`, "info");
       } else {
         const loader = yield* SoulSpecLoader;
-        const souls = yield* loader.listSouls();
+        const souls = yield* loader.listSouls().pipe(
+          Effect.catchIf(
+            (error) => error.cause instanceof NoSoulsFoundError,
+            () => Effect.succeed([]),
+          ),
+        );
         pipe(
           souls,
           Option.liftPredicate((s) => s.length > 0),
@@ -147,7 +151,7 @@ export function registerSessionStartHandler(pi: ExtensionAPI, runtime: AppRuntim
               notifyUI(
                 ctx,
                 "No souls found. Create a souls/ directory with soul.json files.",
-                "error",
+                "info",
               ),
             onSome: (s) =>
               notifyUI(
@@ -165,7 +169,7 @@ export function registerSessionStartHandler(pi: ExtensionAPI, runtime: AppRuntim
         onSuccess: () => ({ _tag: "success" as const }),
         onFailure: (cause) => ({
           _tag: "error" as const,
-          message: `Error in session_start: ${Cause.pretty(cause)}`,
+          message: `Error in session_start: ${describeCause(cause)}`,
         }),
       }),
     );
@@ -173,80 +177,38 @@ export function registerSessionStartHandler(pi: ExtensionAPI, runtime: AppRuntim
     if (result._tag === "error") {
       notifyUI(ctx, result.message, "error");
     }
-  });
-}
+  };
 
-/**
- * Register the `resources_discover` event handler.
- * Returns soul directories as prompt paths for resource discovery.
- */
-export function registerResourcesDiscoverHandler(pi: ExtensionAPI, runtime: AppRuntime): void {
-  pi.on("resources_discover", async (_event, ctx) => {
-    const discoverResourcesPipeline = Effect.gen(function* () {
-      const fs = yield* FileSystem;
-      const promptPaths = [];
-
-      for (const base of SOUL_SEARCH_PATHS) {
-        const resolvedBase = yield* expandHome(base);
-        const exists = yield* fs.exists(resolvedBase);
-        if (exists) promptPaths.push(resolvedBase);
-      }
-
-      return promptPaths;
-    });
-
-    const result = await runtime.runPromise(
-      Effect.matchCause(discoverResourcesPipeline, {
-        onSuccess: (promptPaths) => ({ _tag: "success" as const, promptPaths }),
-        onFailure: (cause) => ({
-          _tag: "error" as const,
-          message: `Error injecting soul prompt: ${Cause.pretty(cause)}`,
-        }),
-      }),
-    );
-
-    if (result._tag === "error") {
-      notifyUI(ctx, result.message, "error");
-      return;
-    }
-
-    const resources: ResourcesDiscoverResult = {
-      promptPaths: result.promptPaths,
-    };
-
-    return resources;
+  pi.on("session_start", (_event, ctx) => preloadSoul(ctx));
+  pi.on("session_switch", async (event, ctx) => {
+    if (event.reason === "new") await preloadSoul(ctx);
   });
 }
 
 /**
  * Register the `before_agent_start` event handler.
- * Injects active soul prompt appended to the base system prompt.
+ * Adds the active soul's prompt as a block after the blocks of the system prompt.
  */
 export function registerBeforeAgentStartHandler(pi: ExtensionAPI, runtime: AppRuntime): void {
   pi.on("before_agent_start", async (event, ctx) => {
     const beforeAgentPipeline = Effect.gen(function* () {
       const persistence = yield* ActiveSoulPersistence;
       const activeSoul = yield* persistence.load();
-      if (!Option.isSome(activeSoul)) return { systemPrompt: event.systemPrompt };
+      if (!Option.isSome(activeSoul)) return undefined;
 
       const soul = activeSoul.value;
       const loader = yield* SoulSpecLoader;
       const manifest = yield* loader.getSoul(soul.soul, soul.level);
 
-      const systemPrompt = buildSystemPrompt(manifest, soul.level);
-      return {
-        systemPrompt: event.systemPrompt
-          ? `${event.systemPrompt}\n\n---\n${systemPrompt}`
-          : systemPrompt,
-      };
+      return { systemPrompt: [...event.systemPrompt, buildSystemPrompt(manifest, soul.level)] };
     });
 
     const result = await runtime.runPromise(
       Effect.matchCause(beforeAgentPipeline, {
-        onSuccess: ({ systemPrompt }) => ({ _tag: "success" as const, systemPrompt }),
+        onSuccess: (injection) => ({ _tag: "success" as const, injection }),
         onFailure: (cause) => ({
           _tag: "error" as const,
-          message: `Error injecting soul prompt: ${Cause.pretty(cause)}`,
+          message: `Error injecting soul prompt: ${describeCause(cause)}`,
         }),
       }),
     );
@@ -256,6 +218,6 @@ export function registerBeforeAgentStartHandler(pi: ExtensionAPI, runtime: AppRu
       return;
     }
 
-    return { systemPrompt: result.systemPrompt };
+    return result.injection;
   });
 }

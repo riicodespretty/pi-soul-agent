@@ -1,7 +1,7 @@
 import { describe, it, expect } from "@effect/vitest";
 import { Effect, Layer } from "effect";
-import { FileSystem } from "@effect/platform";
-import { SystemError } from "@effect/platform/Error";
+import * as FileSystem from "effect/FileSystem";
+import { systemError } from "effect/PlatformError";
 import { vi } from "vitest";
 import { layer as NodePathLayer } from "@effect/platform-node/NodePath";
 import { SoulSpecLoader } from "../../src/loader";
@@ -13,19 +13,19 @@ vi.stubEnv("HOME", "/Users/test");
 const FIRST_PATH = "/Users/test/.pi/agent/souls";
 
 const enoent = (method: string, path: string) =>
-  new SystemError({
+  systemError({
+    _tag: "NotFound",
     module: "FileSystem",
     method,
-    reason: "NotFound",
     description: "No such file or directory",
     pathOrDescriptor: path,
   });
 
 const permDenied = (method: string, path: string) =>
-  new SystemError({
+  systemError({
+    _tag: "PermissionDenied",
     module: "FileSystem",
     method,
-    reason: "PermissionDenied",
     description: "EACCES: permission denied",
     pathOrDescriptor: path,
   });
@@ -39,7 +39,7 @@ describe("SoulSpecLoader", () => {
       const cached = yield* loader.getSoul(DEFAULT_SOURCE.name, 1);
       expect(cached.name).toBeDefined();
     }).pipe(
-      Effect.provide(Layer.fresh(SoulSpecLoader.Default)),
+      Effect.provide(Layer.fresh(SoulSpecLoader.layer)),
       Effect.provide(createMockFsLayer()),
       Effect.provide(NodePathLayer),
     ),
@@ -53,7 +53,7 @@ describe("SoulSpecLoader", () => {
       const after = yield* loader.getSoul(DEFAULT_SOURCE.name, 3);
       expect(after.soulContent).toBeDefined();
     }).pipe(
-      Effect.provide(Layer.fresh(SoulSpecLoader.Default)),
+      Effect.provide(Layer.fresh(SoulSpecLoader.layer)),
       Effect.provide(createMockFsLayer()),
       Effect.provide(NodePathLayer),
     ),
@@ -66,7 +66,7 @@ describe("SoulSpecLoader", () => {
       expect(soul.soulContent).toBeUndefined();
       expect(soul.identityContent).toBeUndefined();
     }).pipe(
-      Effect.provide(Layer.fresh(SoulSpecLoader.Default)),
+      Effect.provide(Layer.fresh(SoulSpecLoader.layer)),
       Effect.provide(createMockFsLayer()),
       Effect.provide(NodePathLayer),
     ),
@@ -80,7 +80,7 @@ describe("SoulSpecLoader", () => {
       expect(result[0].name).toBeDefined();
       expect(result[0].soulContent).toBeUndefined();
     }).pipe(
-      Effect.provide(Layer.fresh(SoulSpecLoader.Default)),
+      Effect.provide(Layer.fresh(SoulSpecLoader.layer)),
       Effect.provide(createMockFsLayer()),
       Effect.provide(NodePathLayer),
     ),
@@ -93,7 +93,7 @@ describe("SoulSpecLoader", () => {
       expect(result._tag).toBe("SoulLoadError");
       expect(typeof result.message).toBe("string");
     }).pipe(
-      Effect.provide(Layer.fresh(SoulSpecLoader.Default)),
+      Effect.provide(Layer.fresh(SoulSpecLoader.layer)),
       Effect.provide(createMockFsLayer()),
       Effect.provide(NodePathLayer),
     ),
@@ -105,7 +105,7 @@ describe("SoulSpecLoader", () => {
       const soul = yield* loader.getSoul(DEFAULT_SOURCE.name, 1);
       expect(soul.name).toBeDefined();
     }).pipe(
-      Effect.provide(Layer.fresh(SoulSpecLoader.Default)),
+      Effect.provide(Layer.fresh(SoulSpecLoader.layer)),
       Effect.provide(createMockFsLayer()),
       Effect.provide(NodePathLayer),
     ),
@@ -118,7 +118,7 @@ describe("SoulSpecLoader", () => {
       expect(result._tag).toBe("SoulLoadError");
       expect(typeof result.message).toBe("string");
     }).pipe(
-      Effect.provide(Layer.fresh(SoulSpecLoader.Default)),
+      Effect.provide(Layer.fresh(SoulSpecLoader.layer)),
       Effect.provide(
         FileSystem.layerNoop({
           exists: (path: string) =>
@@ -128,10 +128,10 @@ describe("SoulSpecLoader", () => {
               return Effect.succeed("invalid json{{{");
             }
             return Effect.fail(
-              new SystemError({
+              systemError({
+                _tag: "NotFound",
                 module: "FileSystem",
                 method: "readFileString",
-                reason: "NotFound",
                 description: "No such file or directory",
                 pathOrDescriptor: path,
               }),
@@ -152,7 +152,7 @@ describe("SoulSpecLoader", () => {
       expect(result._tag).toBe("SoulLoadError");
       expect(typeof result.message).toBe("string");
     }).pipe(
-      Effect.provide(Layer.fresh(SoulSpecLoader.Default)),
+      Effect.provide(Layer.fresh(SoulSpecLoader.layer)),
       Effect.provide(
         FileSystem.layerNoop({
           exists: (path: string) => Effect.succeed(path === FIRST_PATH),
@@ -171,7 +171,7 @@ describe("SoulSpecLoader", () => {
       expect(result._tag).toBe("SoulLoadError");
       expect(typeof result.message).toBe("string");
     }).pipe(
-      Effect.provide(Layer.fresh(SoulSpecLoader.Default)),
+      Effect.provide(Layer.fresh(SoulSpecLoader.layer)),
       Effect.provide(
         FileSystem.layerNoop({
           exists: (path: string) =>
@@ -180,10 +180,10 @@ describe("SoulSpecLoader", () => {
             ),
           readFileString: (path: string) =>
             Effect.fail(
-              new SystemError({
+              systemError({
+                _tag: "PermissionDenied",
                 module: "FileSystem",
                 method: "readFileString",
-                reason: "PermissionDenied",
                 description: "EACCES: permission denied",
                 pathOrDescriptor: path,
               }),
@@ -209,7 +209,7 @@ describe("SoulSpecLoader", () => {
       expect(result.examplesGoodContent).toBeUndefined();
       expect(result.examplesBadContent).toBeUndefined();
     }).pipe(
-      Effect.provide(Layer.fresh(SoulSpecLoader.Default)),
+      Effect.provide(Layer.fresh(SoulSpecLoader.layer)),
       Effect.provide(createMockFsLayer()),
       Effect.provide(NodePathLayer),
     ),
@@ -228,7 +228,7 @@ describe("SoulSpecLoader", () => {
       expect(result.examplesGoodContent).toBeUndefined();
       expect(result.examplesBadContent).toBeUndefined();
     }).pipe(
-      Effect.provide(Layer.fresh(SoulSpecLoader.Default)),
+      Effect.provide(Layer.fresh(SoulSpecLoader.layer)),
       Effect.provide(createMockFsLayer()),
       Effect.provide(NodePathLayer),
     ),
@@ -246,7 +246,7 @@ describe("Adversarial — loadSoul path edge cases", () => {
       const soul = yield* loader.getSoul("my.custom.soul.v2", 1);
       expect(soul.name).toBe("my.custom.soul.v2");
     }).pipe(
-      Effect.provide(Layer.fresh(SoulSpecLoader.Default)),
+      Effect.provide(Layer.fresh(SoulSpecLoader.layer)),
       Effect.provide(createMockFsLayer([{ name: "my.custom.soul.v2" }])),
       Effect.provide(NodePathLayer),
     ),
@@ -258,7 +258,7 @@ describe("Adversarial — loadSoul path edge cases", () => {
       const soul = yield* loader.getSoul("my soul", 1);
       expect(soul.name).toBe("my soul");
     }).pipe(
-      Effect.provide(Layer.fresh(SoulSpecLoader.Default)),
+      Effect.provide(Layer.fresh(SoulSpecLoader.layer)),
       Effect.provide(createMockFsLayer([{ name: "my soul" }])),
       Effect.provide(NodePathLayer),
     ),
@@ -277,7 +277,7 @@ describe("Adversarial — loadSoul path edge cases", () => {
       const soul = yield* loader.getSoul("fallback-soul", 1);
       expect(soul.name).toBeDefined();
     }).pipe(
-      Effect.provide(Layer.fresh(SoulSpecLoader.Default)),
+      Effect.provide(Layer.fresh(SoulSpecLoader.layer)),
       Effect.provide(mockFs),
       Effect.provide(NodePathLayer),
     );
@@ -290,7 +290,7 @@ describe("Adversarial — loadSoul path edge cases", () => {
       expect(err._tag).toBe("SoulLoadError");
       expect(err.message).toContain("nowhere-to-be-found");
     }).pipe(
-      Effect.provide(Layer.fresh(SoulSpecLoader.Default)),
+      Effect.provide(Layer.fresh(SoulSpecLoader.layer)),
       Effect.provide(createMockFsLayer([])),
       Effect.provide(NodePathLayer),
     ),
@@ -312,7 +312,7 @@ describe("Adversarial — content file behavior", () => {
       const soul2 = yield* loader.getSoul(DEFAULT_SOURCE.name, 2);
       expect(soul2.soulContent).toBeDefined();
     }).pipe(
-      Effect.provide(Layer.fresh(SoulSpecLoader.Default)),
+      Effect.provide(Layer.fresh(SoulSpecLoader.layer)),
       Effect.provide(createMockFsLayer([{ name: DEFAULT_SOURCE.name }])),
       Effect.provide(NodePathLayer),
     ),
@@ -332,7 +332,7 @@ describe("Adversarial — content file behavior", () => {
       expect(soul.avatarPath).toBeDefined();
       expect(typeof soul.avatarPath).toBe("string");
     }).pipe(
-      Effect.provide(Layer.fresh(SoulSpecLoader.Default)),
+      Effect.provide(Layer.fresh(SoulSpecLoader.layer)),
       Effect.provide(mockFs),
       Effect.provide(NodePathLayer),
     );
@@ -346,7 +346,7 @@ describe("Adversarial — content file behavior", () => {
       expect(soul.examplesBadContent).toBeUndefined();
       expect(soul.name).toBe("no-examples");
     }).pipe(
-      Effect.provide(Layer.fresh(SoulSpecLoader.Default)),
+      Effect.provide(Layer.fresh(SoulSpecLoader.layer)),
       Effect.provide(createMockFsLayer([{ name: "no-examples", examples: undefined }])),
       Effect.provide(NodePathLayer),
     ),
@@ -365,7 +365,7 @@ describe("Adversarial — loadAllSouls contract", () => {
       expect(souls.length).toBe(1);
       expect(souls[0].name).toBe("valid-soul");
     }).pipe(
-      Effect.provide(Layer.fresh(SoulSpecLoader.Default)),
+      Effect.provide(Layer.fresh(SoulSpecLoader.layer)),
       Effect.provide(createMockFsLayer([{ name: "valid-soul" }])),
       Effect.provide(NodePathLayer),
     ),
@@ -378,7 +378,7 @@ describe("Adversarial — loadAllSouls contract", () => {
       expect(souls.length).toBe(1);
       expect(souls[0].displayName).toBe("First");
     }).pipe(
-      Effect.provide(Layer.fresh(SoulSpecLoader.Default)),
+      Effect.provide(Layer.fresh(SoulSpecLoader.layer)),
       Effect.provide(
         createMockFsLayer([
           {
@@ -402,7 +402,7 @@ describe("Adversarial — loadAllSouls contract", () => {
       const err = yield* Effect.flip(loader.loadAllSouls(1));
       expect(err._tag).toBe("SoulLoadError");
     }).pipe(
-      Effect.provide(Layer.fresh(SoulSpecLoader.Default)),
+      Effect.provide(Layer.fresh(SoulSpecLoader.layer)),
       Effect.provide(createMockFsLayer([])),
       Effect.provide(NodePathLayer),
     ),
@@ -423,7 +423,7 @@ describe("Adversarial — cache isolation", () => {
       const after = yield* loader.getSoul(DEFAULT_SOURCE.name, 3);
       expect(after.soulContent).toBeDefined();
     }).pipe(
-      Effect.provide(Layer.fresh(SoulSpecLoader.Default)),
+      Effect.provide(Layer.fresh(SoulSpecLoader.layer)),
       Effect.provide(createMockFsLayer([{ name: DEFAULT_SOURCE.name }])),
       Effect.provide(NodePathLayer),
     ),
@@ -436,7 +436,7 @@ describe("Adversarial — cache isolation", () => {
       const err = yield* Effect.flip(loader.getSoul("soul-b", 1));
       expect(err._tag).toBe("SoulLoadError");
     }).pipe(
-      Effect.provide(Layer.fresh(SoulSpecLoader.Default)),
+      Effect.provide(Layer.fresh(SoulSpecLoader.layer)),
       Effect.provide(createMockFsLayer([{ name: "soul-a" }])),
       Effect.provide(NodePathLayer),
     ),
@@ -455,7 +455,7 @@ describe("Adversarial — error wrapping", () => {
       expect(err._tag).toBe("SoulLoadError");
       expect(err.message).toMatch(/corrupt|soul\.json|parse|read/i);
     }).pipe(
-      Effect.provide(Layer.fresh(SoulSpecLoader.Default)),
+      Effect.provide(Layer.fresh(SoulSpecLoader.layer)),
       Effect.provide(
         FileSystem.layerNoop({
           exists: (path: string) =>
@@ -478,7 +478,7 @@ describe("Adversarial — error wrapping", () => {
       expect(err._tag).toBe("SoulLoadError");
       expect(err.message).toMatch(/denied|read/i);
     }).pipe(
-      Effect.provide(Layer.fresh(SoulSpecLoader.Default)),
+      Effect.provide(Layer.fresh(SoulSpecLoader.layer)),
       Effect.provide(
         FileSystem.layerNoop({
           exists: (path: string) =>
@@ -513,7 +513,7 @@ describe("Adversarial — multiple souls", () => {
       const names = souls.map((s) => s.name);
       expect(names).toEqual(["beta", "alpha", "gamma"]);
     }).pipe(
-      Effect.provide(Layer.fresh(SoulSpecLoader.Default)),
+      Effect.provide(Layer.fresh(SoulSpecLoader.layer)),
       Effect.provide(createMockFsLayer([{ name: "beta" }, { name: "alpha" }, { name: "gamma" }])),
       Effect.provide(NodePathLayer),
     ),
@@ -526,7 +526,7 @@ describe("Adversarial — multiple souls", () => {
       const soul = yield* loader.getSoul(DEFAULT_SOURCE.name, 1);
       expect(soul.name).toBe(DEFAULT_SOURCE.name);
     }).pipe(
-      Effect.provide(Layer.fresh(SoulSpecLoader.Default)),
+      Effect.provide(Layer.fresh(SoulSpecLoader.layer)),
       Effect.provide(createMockFsLayer([{ name: DEFAULT_SOURCE.name }])),
       Effect.provide(NodePathLayer),
     ),
@@ -541,7 +541,7 @@ describe("Adversarial — multiple souls", () => {
         expect(soul.soulContent).toBeDefined();
       }
     }).pipe(
-      Effect.provide(Layer.fresh(SoulSpecLoader.Default)),
+      Effect.provide(Layer.fresh(SoulSpecLoader.layer)),
       Effect.provide(createMockFsLayer([{ name: "soul-1" }, { name: "soul-2" }])),
       Effect.provide(NodePathLayer),
     ),
@@ -561,7 +561,7 @@ describe("Adversarial — listSouls", () => {
       expect(manifests.some((m) => m.name === DEFAULT_SOURCE.name)).toBe(true);
       expect(manifests[0].description).toBeDefined();
     }).pipe(
-      Effect.provide(Layer.fresh(SoulSpecLoader.Default)),
+      Effect.provide(Layer.fresh(SoulSpecLoader.layer)),
       Effect.provide(createMockFsLayer([{ name: DEFAULT_SOURCE.name }])),
       Effect.provide(NodePathLayer),
     ),
@@ -574,7 +574,7 @@ describe("Adversarial — listSouls", () => {
       const names = manifests.map((m) => m.name);
       expect(names).toEqual(["a", "b"]);
     }).pipe(
-      Effect.provide(Layer.fresh(SoulSpecLoader.Default)),
+      Effect.provide(Layer.fresh(SoulSpecLoader.layer)),
       Effect.provide(createMockFsLayer([{ name: "a" }, { name: "b" }])),
       Effect.provide(NodePathLayer),
     ),
