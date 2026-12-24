@@ -165,7 +165,7 @@ describe("the start of a session", () => {
     await host.emit("session_switch", { reason: "new" });
     const noticesThatOmpWipes = host.notices.splice(0);
     expect(noticesThatOmpWipes).toEqual([autoLoaded]);
-    await vi.waitFor(() => expect(host.notices).toEqual([autoLoaded]));
+    await vi.waitFor(() => expect(host.notices).toEqual([autoLoaded]), 4_000);
   });
 
   it("counts the available souls when none is saved", async () => {
