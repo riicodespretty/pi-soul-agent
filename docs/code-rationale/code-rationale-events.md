@@ -22,6 +22,8 @@ OMP does not wait for this handler. While it runs, OMP already prepares the next
 
 A step that pauses, such as reading a file, would break this without an error.
 
+So the soul has to be there before the first turn ends. A normal prompt reads it. But OMP can also go on with an old prompt and not ask the plugin, for example when the user sends `.` after a `/resume`. That is why the handlers of `session_start` and `session_switch` read the soul too. After a resume, a failure stays silent there. The next prompt tries again and shows the error.
+
 ## When a run goes on
 
 After a turn, the model surely gets another call only when OMP has run the tools of its answer and nothing has stopped the run. The event shows five signs that no call may follow:
@@ -59,7 +61,7 @@ The details of a notice hold the exact soul text, and the comparison uses them a
 
 `ctx.getSystemPrompt()` returns the system prompt that OMP has now. `endTurn` looks for the text of the head block in it. The block is missing when OMP has started the run itself, without `before_agent_start`, and has built its system prompt anew before that. `endTurn` then sets the head to none. So `isLastRead` no longer counts it as read, and `startPrompt` does not bring it back.
 
-After `/clear` or `/new`, the next prompt pins the current soul. But OMP can start a run itself before that prompt, and its system prompt can still have the old block. OMP keeps it when it has delivered a waiting message of the user itself, until the next new prompt. So a new conversation begins with the old head, and this head is free. The next prompt replaces it, but a turn that still finds it in the system prompt pins it.
+After `/clear`, `/new` or `/resume`, the next prompt pins the current soul. But OMP can start a run itself before that prompt, and its system prompt can still have the old block. OMP keeps it when it has delivered a waiting message of the user itself, until the next new prompt. So a new conversation begins with the old head, and this head is free. The next prompt replaces it, but a turn that still finds it in the system prompt pins it.
 
 The check uses `includes`, because an extension that loads later can join all blocks into one text.
 

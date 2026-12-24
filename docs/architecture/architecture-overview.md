@@ -42,14 +42,14 @@ It does not store which soul the model read last. It finds that in the session h
 
 ## Events
 
-| Event                | What the plugin does                                                                                                                                                                          |
-| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `session_start`      | Looks for souls, so that tab completion knows them. Loads the default soul and shows its name, or shows how many souls there are.                                                             |
-| `session_switch`     | `new`: starts again with the default soul, and shows the same notice. `resume`: starts again with the default soul. `fork`: changes nothing. OMP sends it only for a fork in the same window. |
-| `session_clear`      | Starts a new conversation with the same soul.                                                                                                                                                 |
-| `session_compact`    | Restarts the heartbeats. Between two runs, the next prompt then pins a new head block. Before the first answer to a prompt, it sends a lost soul notice again.                                |
-| `before_agent_start` | Adds the head block after the blocks of OMP, and sends at most one message with the prompt. Does nothing on `revive`, when OMP wakes a parked subagent.                                       |
-| `turn_end`           | Counts the turn, and checks whether the system prompt still has the head block. If the run surely goes on, it sends at most one message.                                                      |
+| Event                | What the plugin does                                                                                                                                                                                            |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `session_start`      | Looks for souls, so that tab completion knows them. Loads the default soul and shows its name, or shows how many souls there are.                                                                               |
+| `session_switch`     | `new`: starts again with the default soul, and shows the same notice. `resume`: starts again with the default soul, without a notice. `fork`: changes nothing. OMP sends it only for a fork in the same window. |
+| `session_clear`      | Starts a new conversation with the same soul.                                                                                                                                                                   |
+| `session_compact`    | Restarts the heartbeats. Between two runs, the next prompt then pins a new head block. Before the first answer to a prompt, it sends a lost soul notice again.                                                  |
+| `before_agent_start` | Adds the head block after the blocks of OMP, and sends at most one message with the prompt. Does nothing on `revive`, when OMP wakes a parked subagent.                                                         |
+| `turn_end`           | Counts the turn, and checks whether the system prompt still has the head block. If the run surely goes on, it sends at most one message.                                                                        |
 
 The plugin has no handler for tool events, on purpose: ADR 0003 says why.
 
