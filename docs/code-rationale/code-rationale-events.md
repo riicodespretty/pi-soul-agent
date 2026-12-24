@@ -24,6 +24,12 @@ A step that pauses, such as reading a file, would break this without an error.
 
 So the soul has to be there before the first turn ends. A normal prompt reads it. But OMP can also go on with an old prompt and not ask the plugin, for example when the user sends `.` after a `/resume`. That is why the handlers of `session_start` and `session_switch` read the soul too. After a resume, a failure stays silent there. The next prompt tries again and shows the error.
 
+## The notice of a new session comes late
+
+After `/new`, OMP waits for the handlers of `session_switch` and then empties the screen. A notice from inside the handler would be gone before anybody sees it. So the handler waits only until the soul is there. The notice comes on its own after that. It has to read the search folders first, and OMP empties the screen while the plugin still waits for the disk. Only a slow handler of another extension can still make the notice disappear.
+
+A test checks that the notice comes after the handler is done.
+
 ## When a run goes on
 
 After a turn, the model surely gets another call only when OMP has run the tools of its answer and nothing has stopped the run. The event shows five signs that no call may follow:

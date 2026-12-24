@@ -17,29 +17,27 @@ export function registerSessionHandlers(
   knownSouls: KnownSouls,
 ): void {
   const showSoul = (ctx: ExtensionContext) =>
-    runtime.runPromise(
-      Effect.gen(function* () {
-        const souls = yield* scanSouls(knownSouls);
-        const soul = yield* session.current;
+    Effect.gen(function* () {
+      const souls = yield* scanSouls(knownSouls);
+      const soul = yield* session.current;
 
-        if (soul) {
-          notifyUI(ctx, `Soul auto-loaded: ${soul.manifest.displayName}`, "info");
-        } else if (souls.length > 0) {
-          const count = souls.length;
-          notifyUI(ctx, `Souls available (${count}). Use /soul <name> to activate one.`, "info");
-        } else {
-          notifyUI(ctx, NO_SOULS_FOUND, "info");
-        }
-      }).pipe(notifyFailure(ctx, "Error in session_start")),
-    );
+      if (soul) {
+        notifyUI(ctx, `Soul auto-loaded: ${soul.manifest.displayName}`, "info");
+      } else if (souls.length > 0) {
+        const count = souls.length;
+        notifyUI(ctx, `Souls available (${count}). Use /soul <name> to activate one.`, "info");
+      } else {
+        notifyUI(ctx, NO_SOULS_FOUND, "info");
+      }
+    }).pipe(notifyFailure(ctx, "Error in session_start"));
 
-  pi.on("session_start", (_event, ctx) => showSoul(ctx));
+  pi.on("session_start", (_event, ctx) => runtime.runPromise(showSoul(ctx)));
 
   pi.on("session_switch", async (event, ctx) => {
     if (event.reason === "fork") return;
     session.startConversation();
-    if (event.reason === "new") await showSoul(ctx);
-    else await runtime.runPromise(Effect.ignore(session.current));
+    await runtime.runPromise(Effect.ignore(session.current));
+    if (event.reason === "new") runtime.runFork(showSoul(ctx));
   });
 
   pi.on("session_clear", () => session.clear());

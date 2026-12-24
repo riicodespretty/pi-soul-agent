@@ -154,7 +154,7 @@ describe("the start of a session", () => {
     expect(host.logger.warn).not.toHaveBeenCalled();
   });
 
-  it("shows it again when the user switches to a new session, and not on resume or fork", async () => {
+  it("shows it again for a new session, after OMP has emptied the screen, and not on resume or fork", async () => {
     const { host } = startHost(zenIsSaved);
     await host.emit("session_start");
 
@@ -163,7 +163,9 @@ describe("the start of a session", () => {
     expect(host.notices).toEqual([autoLoaded]);
 
     await host.emit("session_switch", { reason: "new" });
-    expect(host.notices).toEqual([autoLoaded, autoLoaded]);
+    const noticesThatOmpWipes = host.notices.splice(0);
+    expect(noticesThatOmpWipes).toEqual([autoLoaded]);
+    await vi.waitFor(() => expect(host.notices).toEqual([autoLoaded]));
   });
 
   it("counts the available souls when none is saved", async () => {
