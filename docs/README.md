@@ -1,6 +1,6 @@
 # pi-soul-agent docs
 
-pi-soul-agent is an extension for [OMP](https://omp.sh), a coding agent for the terminal. It gives the agent a persona that is written in the [SoulSpec](https://github.com/clawsouls/soulspec) format. Such a persona is called a **soul**. While the agent works, the extension reminds it of its soul from time to time. Each reminder is called a **heartbeat**.
+pi-soul-agent is an extension for [OMP](https://omp.sh), a coding agent for the terminal. It gives the agent a persona that is written in the [SoulSpec](https://github.com/clawsouls/soulspec) format. Such a persona is called a **soul**. While the agent works, the extension reminds it of its soul from time to time. Each reminder is called a **heartbeat**. Every session has its own soul and its own heartbeats.
 
 These pages explain how the extension works and why it was built that way. To install and use it, read the [README of the repository](https://github.com/riicodespretty/pi-soul-agent/blob/main/README.md).
 
@@ -29,30 +29,33 @@ The first four areas describe the extension, and they change together with the c
 
 An architecture decision record (ADR) explains one decision: the problem, the choice, the options that were turned down, and what follows from it.
 
-| ADR                                                 | Decision                                                                                |
-| --------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| [0001](adr/0001-heartbeat-anchors-to-activation.md) | The heartbeat count starts when a soul becomes active, not when the session starts.     |
-| [0002](adr/0002-manual-soul-heartbeat-command.md)   | The command `/soul-heartbeat` sends a heartbeat at once and does not move the schedule. |
+| ADR                                                                 | Decision                                                                                                                                                  |
+| ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [0001](adr/0001-heartbeat-anchors-to-activation.md)                 | The heartbeat count starts when a soul becomes active, not when the session starts.                                                                       |
+| [0002](adr/0002-manual-soul-heartbeat-command.md)                   | The command `/soul-heartbeat` sends a heartbeat at once and does not move the schedule.                                                                   |
+| [0003](adr/0003-one-soul-per-session-with-a-pinned-prompt-block.md) | Each session has its own soul. Its text in the system prompt stays the same, a changed soul comes as a message, and a compaction restarts the heartbeats. |
+| [0004](adr/0004-omp-is-the-only-host.md)                            | The extension runs only in OMP, from version 19 on, and not in Pi any more.                                                                               |
+| [0005](adr/0005-how-the-plugin-reads-soulspec.md)                   | How the extension finds a soul, which files it reads, and which parts reach the model.                                                                    |
 
 ## Architecture
 
 | Doc                                                                           | What it holds                                                                                                 |
 | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| [Architecture overview](architecture/architecture-overview.md)                | The modules, the event handlers, the commands and the error model                                             |
-| [Type-cast policy](architecture/architecture-type-safety.md)                  | Which type casts to replace, and which ones are fine                                                          |
+| [Architecture overview](architecture/architecture-overview.md)                | The modules, the state of a session, the events, the commands and the errors                                  |
+| [Type-cast policy](architecture/architecture-type-safety.md)                  | What to use instead of a type cast, and where a cast is fine                                                  |
 | [Heartbeat wedge triage](architecture/architecture-heartbeat-wedge-triage.md) | A record of the bug behind ADR 0001: heartbeats could stop for the rest of a session. Version 1.1.0 fixed it. |
 
 ## Code rationale
 
-Reasons that would make a long code comment go here. Each page covers one file.
+Reasons that would make a long code comment go here.
 
-| Doc                                                         | Source file            | What it explains                                                                     |
-| ----------------------------------------------------------- | ---------------------- | ------------------------------------------------------------------------------------ |
-| [Commands](code-rationale/code-rationale-commands.md)       | `src/commands.ts`      | How `/soul --heartbeat` checks its value, and when the new value takes effect        |
-| [Errors](code-rationale/code-rationale-errors.md)           | `src/errors.ts`        | Why the loader shows only one kind of error to its callers                           |
-| [Events](code-rationale/code-rationale-events.md)           | `src/events.ts`        | How the heartbeat schedule counts turns and sends its message                        |
-| [Event tests](code-rationale/code-rationale-events.test.md) | `tests/events.test.ts` | How the tests drive the real handler, and where each expected turn number comes from |
-| [Types](code-rationale/code-rationale-types.md)             | `src/types.ts`         | Why a heartbeat mode is a word or a whole number                                     |
+| Doc                                                         | Source file                               | What it explains                                                                                          |
+| ----------------------------------------------------------- | ----------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| [Commands](code-rationale/code-rationale-commands.md)       | `src/commands.ts`                         | How `/soul --heartbeat` checks its value, and why tab completion reads from memory                        |
+| [Errors](code-rationale/code-rationale-errors.md)           | `src/errors.ts`                           | Why the loader shows only one kind of error to its callers                                                |
+| [Events](code-rationale/code-rationale-events.md)           | `src/events.ts` and `src/session-soul.ts` | How the turns are counted, when a message may go out, and how the extension knows what the model has read |
+| [Event tests](code-rationale/code-rationale-events.test.md) | `tests/events.test.ts`                    | How the tests run the whole extension, and where each expected turn number comes from                     |
+| [Types](code-rationale/code-rationale-types.md)             | `src/types.ts`                            | Why some fields of a manifest are strict and others are not                                               |
 
 ## Reviews
 
@@ -244,6 +247,7 @@ The tests shared one cache, and they passed only on a machine that had a certain
 ## Change a doc
 
 - The files in `docs/` are the source. When the GitHub wiki is on, CI copies them to it, and this page becomes its Home page.
+- Change a doc here and not in the wiki. An edit in the wiki comes back as a pull request, and that pull request also touches most of the other docs, although nobody changed them.
 - Change a doc in the same pull request as the code that it explains.
 - Give a new doc a file name that no other doc has, whatever its folder, because the wiki has no folders. Start the name with its area, such as `architecture-overview.md`. An ADR starts with the next free number.
 - Add a row for the new doc to this page.

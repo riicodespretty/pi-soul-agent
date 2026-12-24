@@ -2,6 +2,8 @@
 
 Status: accepted — implemented + released v1.1.0 (2e0076c, baa64d5, 535dcb0, c28c5b4; review fixes e0d5664). 2026-07-13.
 
+A compaction also restarts the count, and the state now belongs to the session: see [ADR 0003](0003-one-soul-per-session-with-a-pinned-prompt-block.md).
+
 ## Context
 
 Heartbeat reminders were scheduled on an absolute, session-long turn counter that advanced

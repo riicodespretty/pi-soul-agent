@@ -1,0 +1,70 @@
+# How the plugin reads SoulSpec
+
+Status: accepted, implemented for [#9](https://github.com/riicodespretty/pi-soul-agent/issues/9). 2026-12-24.
+
+## Context
+
+A soul is a folder with a `soul.json`, the manifest, and Markdown files. [SoulSpec](https://github.com/clawsouls/soulspec/tree/main/docs/spec) describes them. Three versions matter: 0.5, 0.5.3 with the avatar, and the draft of 0.6 with a rules file and packs. The specification leaves questions open that a reader of real souls has to answer:
+
+- A soul comes from somebody else. Its manifest names files, and the plugin puts their text into the prompt, which goes to the provider.
+- Many manifests do not name all files that lie in the folder.
+- The folder name and the name in the manifest can differ, and two souls can have the same name.
+- SoulSpec states safety laws twice: in `soul.json` for tools, and in `SOUL.md` for the model.
+- The plugin must not lose a soul because of a field that it does not use.
+
+## Decision
+
+### Paths stay in the soul folder
+
+Each path in `files` and `examples` is relative to the soul folder. An absolute path, a `..` segment, a backslash or a null byte makes the manifest invalid. Before the plugin reads one of these files, it follows all links, and the real file must lie in the real soul folder. Without this rule, a soul could put any file of the user into the prompt.
+
+`files.avatar` is such a path or an `https://` URL. The plugin checks only the text and never opens the picture, so a missing one does no harm.
+
+### Standard files count without an entry
+
+When the manifest does not name them, the plugin reads `SOUL.md`, `IDENTITY.md`, `RULES.md`, `AGENTS.md`, `STYLE.md` and `HEARTBEAT.md` if they exist in the folder. It reads `USER_TEMPLATE.md` and the examples only when the manifest names them.
+
+A file that the manifest names must be there. If it is missing, the load fails at the level that reads the file. `SOUL.md` must always be there from Level 2, because a soul without its text has nothing to say. Any other standard file that the manifest does not name, and that cannot be read, is logged and left out.
+
+### The key comes first, then the name in the manifest
+
+The key of a soul is its folder name in a search folder: `<name>`, or `<owner>/<name>` one level deeper. `/soul` compares the text that the user typed with the keys of all souls, and then with the names in their manifests. It never builds a path from that text. The default soul stores the key, because each key belongs to one soul.
+
+The plugin searches eight folders, and the first one that has a key wins. A broken soul keeps its key, so a soul with the same key in a later folder does not take its place unnoticed. A soul whose key belongs to an earlier folder cannot be found by its manifest name, because its key would load the other soul in the next session.
+
+### Rules load with the persona
+
+`RULES.md` is part of the prompt from Level 2 on, right after the personality and the identity. Hard rules must hold whenever the persona does. If they came only with Level 3, the default Level 2 would leave them out.
+
+### The laws of a virtual soul stay out of the prompt
+
+A virtual soul acts only through text. SoulSpec advises its author to write the laws into `SOUL.md` too, where the model reads them. The laws in `soul.json` are the copy for tools. If the plugin added this copy to the prompt, the model would read each law twice, and the prompt of souls that work today would change. `/soul-info` shows the laws to the user.
+
+A soul with any other environment can have a body. Its laws are part of the prompt at every level, sorted by priority with the lowest number first, even when `SOUL.md` repeats them.
+
+### Odd values do not stop a soul
+
+Version 1.2.1 ignored the newer fields, so an odd value in one of them must not make a soul disappear. The plugin drops the value, or takes the default in its place, and writes a warning to the log of OMP.
+
+Most older fields stay as strict as they were. So an unknown `environment` still makes the manifest invalid. A guess would be wrong here, because the value decides whether the model reads the laws. The rule for paths is strict in every field, also in the new ones.
+
+The prompt states a fact about hardware or safety only when the manifest does.
+
+### A pack loads like a persona
+
+A pack of SoulSpec 0.6 must hold a `SOUL.md` too, so it loads like any other soul. The plugin reads the fields `includes`, `memory`, `rules` and `registry`, but does nothing with them, because 0.6 is still a draft.
+
+## Considered options
+
+- **Put the laws of every soul into the prompt** (rejected). The model of a virtual soul would read them twice.
+- **Reject a manifest with any odd value** (rejected). A soul that loaded yesterday would be gone after an update.
+- **Build the path of a soul from the typed name**, as 1.2.1 did (rejected). A name such as `../../other` could leave the search folders. It also made a lookup by manifest name impossible.
+- **Keep the loaded souls in a cache**, as 1.2.1 did (rejected). After one `/soul x`, the list showed only `x`. The cache is not needed either: only the commands and the start of a session read souls from the disk, and a session keeps its own soul.
+
+## Consequences
+
+- Some souls that 1.2.1 loaded no longer load: a soul with a path or a link that leads out of its folder, and at Levels 2 and 3 a soul without a `SOUL.md`.
+- `/soul` compares names exactly. On macOS, `/soul Coder` found the folder `coder` before. Now it does not.
+- Hidden folders and the folder `_backup`, where ClawSouls keeps old copies, are not searched any more.
+- `~/.omp/agent/souls` and `~/.clawsouls/souls` are new and come before older folders. A soul there wins over one with the same key in an older folder.
+- When the author of a virtual soul wrote the laws only into `soul.json`, the model does not know them. Only `/soul-info` shows them.

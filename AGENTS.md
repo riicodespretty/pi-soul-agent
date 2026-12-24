@@ -41,47 +41,97 @@ release. Add a tool name to select part of the graph. For example, run
 
 # Project Guide (pi-soul-agent)
 
-A Pi coding-agent extension: activates a "SoulSpec" persona and injects it into the agent system prompt. An Effect-TS learning port of `@vtstech/pi-soul` — match Effect idiom (services, layers, `Schema`, tagged errors, `ManagedRuntime`); it is a stated goal, not incidental.
+An extension for the OMP coding agent: activates a "SoulSpec" persona, a soul, adds it to the system prompt, and reminds the agent of it with heartbeats. It began as an Effect port of `@vtstech/pi-soul` — match Effect idiom (services, layers, `Schema`, typed errors, `ManagedRuntime`); it is a stated goal, not incidental.
+
+Read `CONSTRAINTS.md` before you change code. It has the quality bar and the project rules.
 
 ## Design docs live in `docs/`
 
 `docs/` is the source of truth. When the GitHub wiki is on, CI copies `docs/` to it. Start with `docs/README.md`: it describes each area and links every doc. The words that the code uses are in `docs/GLOSSARY.md`, and the decisions are in `docs/adr/`.
 
+- Change a doc in `docs/` and not in the wiki. An edit in the wiki comes back as a pull request that also touches most of the other docs, although nobody changed them.
 - Change a doc in the same pull request as the code that it explains. Add a row for a new doc to `docs/README.md`.
+- A decision becomes an ADR. A reason that is too long for a code comment goes to `docs/code-rationale/`.
 - Every file name in `docs/` is unique, whatever its folder, because the wiki has no folders. A name starts with its area, such as `architecture-overview.md`. An ADR starts with its number.
 - Edit the glossary in `docs/GLOSSARY.md`. The root `GLOSSARY.md` is only a link to it.
 - `docs/reviews/` and `docs/history-*/` are records of past work. Leave them as they are.
 
 ## Commands
 
-- Test (works today): `node node_modules/vitest/vitest.mjs run` — also `npm test` / `vp test` (59 tests, 3 files).
-- `vp check` = format + lint + typecheck. `build` script = `tsc && vp build`. `vp dev` = dev server.
+```bash
+vp install                                        # after each pull
+vp check                                          # format, lint and types; --fix repairs the first two
+bunx tsc --noEmit                                 # types, checked by TypeScript itself
+bun run test                                      # all tests
+bun run test tests/events.test.ts                 # one file
+bun run test --exclude tests/host.test.ts         # without the real OMP sessions, which take the most time
+omp --no-extensions --extension .pi/extensions/soul.ts   # OMP with this checkout and no installed plugin
+```
+
+- `bun test` is another command. It starts Bun's own test runner, which cannot run these tests.
+- There is no build and no dev server. OMP runs the TypeScript files.
+- OMP does not load `.pi/extensions` of a project by itself.
 
 ## Architecture — module map
 
-| File                                        | Role                                                                                                                                       |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `.pi/extensions/soul.ts`                    | Entry: builds `ManagedRuntime`, wires layers (Loader / Persistence / Logger over NodeFileSystem + NodePath), registers commands + handlers |
-| `src/commands.ts`                           | Commands `soul`, `soul-list`, `soul-info` (registered without `/` prefix)                                                                  |
-| `src/events.ts`                             | Handlers: `session_start`, `resources_discover`, `before_agent_start`, `turn_end` (heartbeat)                                              |
-| `src/loader.ts`                             | `SoulSpecLoader` service — discover / parse / filter / cache (upgrade-only cache)                                                          |
-| `src/persistence.ts`                        | `ActiveSoulPersistence` → `~/.pi/agent/.active-soul.json`                                                                                  |
-| `src/system-prompt.ts`                      | pure `buildSystemPrompt(manifest, level = 2)`                                                                                              |
-| `src/types.ts`                              | Effect `Schema` — SOURCE OF TRUTH for every soul.json shape                                                                                |
-| `src/errors.ts`                             | 5 tagged errors; only `SoulLoadError` escapes the loader                                                                                   |
-| `src/services/soul-fs.ts`                   | `expandHome`, `parseManifest`, `readJsonFile`, `readTextFile`                                                                              |
-| `src/logger.ts`, `src/helpers/notify-ui.ts` | `LoggerLayer` + `log{Debug,Info,Warning,Error}`; safe `ctx.ui.notify` wrapper                                                              |
+| File                       | Role                                                                                                                                      |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `.pi/extensions/soul.ts`   | Entry. OMP calls it once per open session. Makes the runtime and the session state, registers commands and handlers                       |
+| `src/runtime.ts`           | `makeRuntime(logger)`: a `ManagedRuntime` with the two services over Node's file system and path module; type `AppRuntime`                |
+| `src/session-soul.ts`      | `makeSoulSession()`: ALL state of one session — its soul, the pinned prompt block, the heartbeat count — and which message the model gets |
+| `src/events.ts`            | Handlers for `session_start`, `session_switch`, `session_clear`, `session_compact`, `before_agent_start`, `turn_end`. They hold no state  |
+| `src/commands.ts`          | Commands `soul`, `soul-list`, `soul-info`, `soul-heartbeat` (registered without `/` prefix), tab completion, `notifyFailure`              |
+| `src/loader.ts`            | `SoulSpecLoader` service: `list()` finds all souls and cannot fail, `load(name, level)` reads one. No cache                               |
+| `src/persistence.ts`       | `ActiveSoulPersistence` service: saves, loads and clears the default soul in `~/.pi/agent/.active-soul.json`                              |
+| `src/system-prompt.ts`     | pure `buildSystemPrompt(manifest, level = 2)` and `lawLines(manifest)`                                                                    |
+| `src/heartbeat-notice.ts`  | `heartbeatMessage(text)` and the type `HiddenMessage`                                                                                     |
+| `src/types.ts`             | Effect `Schema` — SOURCE OF TRUTH for every soul.json shape                                                                               |
+| `src/errors.ts`            | `ManifestParseError`, `FileSystemError`, `SoulLoadError`; the loader gives out only the last one                                          |
+| `src/services/soul-fs.ts`  | `expandHome`, `parseManifest`, `readJsonFile`, `readSoulFile` (refuses a link that leads out of the soul folder)                          |
+| `src/logger.ts`            | `loggerLayer(logger)`: Effect logs go to OMP's log file, never to the terminal                                                            |
+| `src/helpers/notify-ui.ts` | `notifyUI` (safe `ctx.ui.notify` wrapper) and `describeCause`                                                                             |
+
+`docs/architecture/architecture-overview.md` says how they work together.
 
 ### Event-handler bridge (the repeated seam)
 
-Each handler builds an `Effect.gen` pipeline, runs it via `runtime.runPromise(Effect.matchCause(pipeline, { onSuccess, onFailure }))`, maps the tagged result back to Pi's callback world, then calls `notifyUI(ctx, msg, level)`.
+Each handler asks the session state or a service for an Effect, maps the result to a notice or to the answer that OMP expects, and runs it with `runtime.runPromise`. If the Effect can fail, `notifyFailure(ctx, headline)` turns the failure into an error notice.
 
 ## Gotchas
 
-- `tsconfig` sets `erasableSyntaxOnly: true` ⇒ **no `enum`**. Enums are `S.Enums({ … } as const)` in `src/types.ts`.
-- Souls load from 4 ordered search paths, **first match wins**: `~/.pi/agent/souls`, `~/.openclaw/souls/clawsouls`, `.pi/souls`, `./souls` (`SOUL_SEARCH_PATHS` in `src/loader.ts`).
-- Loader has 4 internal tagged errors (`SoulNotFoundError`, `NoSoulsFoundError`, `ManifestParseError`, `FileSystemError`); all are caught + re-mapped to the single public `SoulLoadError`.
+- `tsconfig` sets `erasableSyntaxOnly: true` ⇒ **no `enum`**. Use `S.Literals([...])`, as `src/types.ts` does.
+- A session and its subagents share one process. Put session state into `src/session-soul.ts`, never at module level.
+- **The `turn_end` handler must not pause.** OMP does not wait for it, so a file read there makes every message late. See `docs/code-rationale/code-rationale-events.md`.
+- **No handler for `tool_call`, `tool_result` or the tool approvals.** One such handler turns off OMP's early start of subagents for every user. A host scenario checks it.
+- Souls load from eight ordered folders, **first match wins**: `SOUL_SEARCH_PATHS` in `src/loader.ts`. The key of a soul is its folder name, and the name in its manifest can differ.
+- `/soul-list` leaves out a broken soul and logs it to `~/.omp/logs/`. `/soul <name>` shows the reason.
+- `/soul <name>` loads level 2 when no level is given, and heartbeats need level 3.
+- `vitest` in `package.json` must stay at the version that `vite-plus` uses.
 
 ## Testing pattern
 
-`@effect/vitest` + `Layer.fresh(SoulSpecLoader.Default)` (fresh cache per test) provided over `createMockFsLayer(...)` — a mock `FileSystem` layer built from typed soul definitions. See `tests/helpers.ts` and `tests/services/*.test.ts`.
+The Vite+ block above asks for test imports from `vite-plus/test`. This repository does not follow that: import test APIs from `@effect/vitest` or `vitest`. `@effect/vitest` adds `it.effect` and needs `vitest`, so `vitest` is a dependency here anyway, and `vite-plus/test` is only a second name for it.
+
+The tests use the real services on real files. Nothing mocks the file system.
+
+- `stubFolders(files)` in `tests/helpers.ts` maps the home folder and the working folder to new temporary folders that hold only `files`.
+- `createFakeHost()` in `tests/fake-host.ts` is one fake OMP session. It sends events and commands to the extension, and records what the user sees and what the model gets.
+- `tests/compatibility.test.ts` runs a complete soul from `tests/fixtures/` through all levels and commands.
+
+### Tests in real OMP sessions
+
+`tests/host.test.ts` runs the scenarios of `tests/host/harness.ts` in real OMP sessions with OMP's mock model. Use a scenario for what the fake host cannot show: when a message reaches the model, what a compaction leaves over, and how many calls a run needs.
+
+To add one, write it into `scenarios` in `tests/host/harness.ts`. TypeScript then asks for its process number in `PROCESS_OF` in `tests/host.test.ts`. The processes run at the same time, so choose the one with the least to do.
+
+To run the harness by hand:
+
+```bash
+bun="$(bun -p process.execPath)"
+HOME="$(mktemp -d)" "$bun" tests/host/harness.ts --scenario "/clear puts the soul of the session into the head"
+```
+
+- It prints one line of JSON for each scenario, with the reason if it failed. Without `--scenario`, it runs all of them.
+- `HOME` must be a new folder in the temporary folder of the system, because the scenarios write to it. The harness refuses any other.
+- The first line finds the real `bun`. The `bun` of Vite+ is a small starter that downloads its runtime again for each new `HOME`.
+- To test another version of the plugin, put the path of its `.pi/extensions/soul.ts` before `--scenario`.

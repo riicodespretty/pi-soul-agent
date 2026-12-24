@@ -1,34 +1,51 @@
-# Rationale — src/events.ts
+# Rationale: src/events.ts and src/session-soul.ts
 
-## [1] before: `let currentIdentity: string | null = null;`
+`src/events.ts` only translates: it turns an event of OMP into a call of the session state, and sends the message that comes back. The rules are in `src/session-soul.ts`. [ADR 0003](../adr/0003-one-soul-per-session-with-a-pinned-prompt-block.md) has the decisions. This page explains the details that look odd in the code.
 
-Activation-anchored scheduler state. `currentIdentity` is the Active Soul
-identity we are anchored to (null = none active); `count` is turns since the
-anchor (0 = the activation turn); `intervalIndex`/`nextTurnAt` walk the beats.
+## The count starts at -1
 
-## [2] before: `if (mode === "off" || soul.level < 3) {`
+`turn_end` adds 1 to the count. After an activation, the next turn is the activation turn and must count 0 ([ADR 0001](../adr/0001-heartbeat-anchors-to-activation.md)), so a new schedule starts at -1. A compaction is itself turn 0, so its schedule starts at 0 and the next turn counts 1.
 
-The Level-3 + content gate. Disabled, below Level 3, or with no
-heartbeat content, the Soul is present (it still anchors the schedule)
-but has nothing to send.
+## The next heartbeat is not stored
 
-## [3] before: `intervalIndex = Math.min(intervalIndex + 1, intervals.length - 1);`
+`isBeat` finds it from the count and the mode. `full` is the ramp 6, 18, 36, and after it every multiple of 108. These numbers are the products of 6, 3, 2 and 3 from left to right. An older version stored the turn of the next heartbeat. When this value stopped moving, no heartbeat came for the rest of the session. A value that is not stored cannot go wrong.
 
-Advance to the next beat, CLAMPING the index at the last gap so the final
-entry repeats forever: `full` ramps (6, 12, 18, 72) then holds at +108;
-`lite` (one entry) repeats its single gap. Runs whether or not we actually
-send, keeping the cadence ticking.
+## A heartbeat is due, and then offered
 
-## [4] before: `const beatKey = `${result.identity}#${count}`;`
+A heartbeat that has to wait is `due`. When it goes out with a prompt, it is `offered` and not yet gone, because OMP can ask for the same prompt twice and drop the first answer. The second answer has to hold the heartbeat again. When a turn ends, the model has read it, and `endTurn` removes it.
 
-Module-level dedup: if a sibling closure already serviced this exact
-activation-anchored beat, skip the send. Keyed on identity + count (not a
-session-absolute turn), and recorded only AFTER an actual send.
+A heartbeat that goes out after a tool step is gone at once, because OMP does not drop it.
 
-## [5] before: `pi.sendMessage({`
+## The `turn_end` handler must not pause
 
-No deliverAs option: when the agent is idle (not streaming), this appends
-immediately to agent.state.messages and persists to the session, rather
-than queueing in _pendingNextTurnMessages to be flushed on the next user
-message. Wrap in XML tags so the LLM can distinguish this as an automatic
-system reminder rather than a direct user message.
+OMP does not wait for this handler. While it runs, OMP already prepares the next call, and a message that comes too late can start one more call. So `endTurn` reads no file. It uses the soul that the session already holds. `runPromise` runs such an Effect at once, and the message is out before the handler returns. A test checks that.
+
+A step that pauses, such as reading a file, would break this without an error.
+
+## When a run goes on
+
+After a turn, the model gets another call only when OMP has run the tools of its answer. Tool results alone do not show that. OMP also writes results for an answer that failed, was stopped or was cut off, although it has run none of its tools. So `hasRunTools` looks at the stop reason first. It accepts `toolUse` and `stop`, as OMP does.
+
+`hasYielded` finds the end of a subagent. A successful `yield` hands over its result, and no call follows.
+
+A turn with the stop reason `error` is not an answer. OMP repeats the call, so the model still has to read the message of this prompt.
+
+## Which soul the model read last
+
+`isLastRead` looks for the newest soul notice, but only in the part of the history that OMP still sends to the model word for word. `firstReadableIndex` finds where this part begins:
+
+- After a `/clear`, it begins behind the `reset_boundary` entry.
+- After a compaction, it begins at the entry that the compaction names in `firstKeptEntryId`. If there is no such entry, it begins at the compaction.
+- A compaction by OpenAI replaces the kept entries too. Then the part begins behind the entry in `providerReplayThroughEntryId`.
+
+OMP can also cut a long text out of an old message. A notice that was cut counts as another soul, so the plugin sends the soul again. For the same reason, the soul text stands outside of the `<system-notice>` tag: OMP can cut a long text that stands between two tags.
+
+The details of a notice hold the exact soul text, and the comparison uses them and not the content of the message. They are saved data, so a schema checks them first.
+
+## `/soul` during the first read
+
+The first prompt can arrive while the default soul is still being read, and so can a `/soul`. The user's command wins. `change` gives the new soul to everybody who still waits for the old read.
+
+## Each step keeps its conversation
+
+`startPrompt`, `endTurn` and `compact` take the conversation into a variable before they wait for the soul. If `/clear` starts a new conversation in the meantime, they finish in the old one and leave the new one alone.

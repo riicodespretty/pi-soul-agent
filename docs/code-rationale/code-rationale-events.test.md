@@ -1,70 +1,35 @@
-# Rationale — tests/events.test.ts
+# Rationale: tests/events.test.ts
 
-## [1] before: `type Handler = (event: unknown, ctx: unknown) => Promise<void> | void;`
+## The tests run the whole extension
 
-The scheduler state (currentIdentity / count / nextTurnAt) lives in a closure
-created inside registerHeartbeatReminderHandler and is reachable only through
-the pi.on("turn_end", ...) callback — there is no exported pure unit. So we
-drive the REAL handler: a fake `pi` records handlers and captures sendMessage,
-and a fake `runtime` scripts runPromise's final result shape per turn. This
-exercises the true closure/bug site.
+`startHost` makes a temporary home folder with real soul files. Then it calls the entry `.pi/extensions/soul.ts` with the fake host from `tests/fake-host.ts`. The tests send events and commands as OMP does. They check what the user sees and what the model receives, and not which functions run inside.
 
-Model under test (ADR-0001): every cadence is measured from the Activation
-anchor, not session start. Each turn the handler reads the Active Soul
-identity (soul + updatedAt); when it changes, the count resets to 0 (the
-activation turn does NOT fire) and the schedule restarts. Nothing counts while
-inactive, so a scheduled turn reached while inactive can no longer wedge the
-session (issue #1 is structurally impossible, not merely patched).
+The rules of the session state have their own tests in `tests/session-soul.test.ts`. What the real OMP does with the messages is the subject of `tests/host.test.ts`.
 
-The handler also consults a MODULE-LEVEL singleton (`_heartbeatCoordinator`)
-that is not exported and cannot be reset from outside. We therefore reset the
-module registry and re-import the handler for each test to get a fresh
-coordinator. This is the sanctioned "module loading boundary" exception to the
-static-import rule (the source intentionally exposes no reset seam).
+## Where the expected turn numbers come from
 
-## [2] before: `const mod = await import("../src/events");`
+`drive` runs a number of turns, and each of them calls a tool. Before a turn, it runs the `/soul` commands that the test names for it. It numbers the turns from 1. The heartbeat count starts later: the activation turn counts 0 ([ADR 0001](../adr/0001-heartbeat-anchors-to-activation.md)). So a soul that is activated before turn 7 gets its first `lite` heartbeat on turn 13.
 
-Test-case exception to the static-import rule (ts-no-dynamic-import): we need
-a FRESH module instance per test to reset the module-level
-_heartbeatCoordinator singleton, for which the source intentionally exposes
-no reset seam. The specifier is a literal; the type comes from the static
-`import type` above.
+| What the test does                        | Heartbeats at these counts      | Expected turns      |
+| ----------------------------------------- | ------------------------------- | ------------------- |
+| Activates the soul before turn 7, `lite`  | 6                               | 13                  |
+| Activates it before turn 10, `lite`       | 6                               | 16                  |
+| Activates it before turn 1, `lite`        | 6, 12                           | 7, 13               |
+| Activates it before turn 1, `full`        | 6, 18, 36, 108, 216             | 7, 19, 37, 109, 217 |
+| Activates it before turn 1 and before 8   | 6, and 6 after the second start | 7, 14               |
+| Activates it before turn 1, every 4 turns | 4, 8, 12                        | 5, 9, 13            |
+| Activates it before turn 5, every 3 turns | 3, 6, 9                         | 8, 11, 14           |
 
-## [3] before: `const soul: SoulState = { soul: "zen", updatedAt: 100, level: 3, mode:`
+The second row is the case of issue #1. An older version sent no heartbeat for the rest of a session when no soul was active on turn 6.
 
-No soul for turns 1–6 (browse), then a Level-3 lite soul activates at turn 7. The activation turn (7) is count 0 and does NOT fire; the first lite
-beat lands 6 turns later at turn 13. (Session-absolute code fired at 12.)
+## Two sessions in one process
 
-## [4] before: `const soul: SoulState = { soul: "zen", updatedAt: 100, level: 3, mode:`
+One test calls the entry twice with two fake hosts. Both sessions have the same soul and the same mode, and both must get their heartbeats. This is the case in which older versions sent only one.
 
-Activate at turn 10 — long after turn 6. In the session-absolute model a
-turn 6 reached while inactive froze the schedule for the whole session;
-here nothing counts until activation, so it fires 6 turns after → turn 16.
+## One test looks before it waits
 
-## [5] before: `const soul: SoulState = { soul: "zen", updatedAt: 100, level: 3, mode:`
+OMP does not wait for the `turn_end` handler. So the test "sends a heartbeat before the handler returns" checks the sent messages first and waits for the handler after that. A test that waits first would not notice a pause in the handler.
 
-full is a ramp-then-plateau (ADR-0001): the mala factors [6, 3, 2, 3] are
-cumulative POSITIONS (prefix products) 6, 18, 36, 108 — NOT repeating gaps
-— then a steady +108 pulse. Active from turn 1 (count 0 at turn 1, no
-fire) → counts 6, 18, 36, 108, 216 → turns 7, 19, 37, 109, 217. The former
-cyclic turns 10, 12, 15, 20… are gone.
+## What the fake host cannot show
 
-## [6] before: `const x: SoulState = { soul: "zen", updatedAt: 100, level: 3, mode: "l`
-
-Soul X (updatedAt 100) active from turn 1 → first beat at turn 7. At turn 8
-the identity changes (bumped updatedAt = 200, as a level/heartbeat change
-would do) → count resets to 0 at turn 8 (no fire) → next beat 6 turns later
-at turn 14.
-
-## [7] before: `const soul: SoulState = { soul: "zen", updatedAt: 100, level: 3, mode:`
-
-Custom N=4, active from turn 1: turn 1 is the activation anchor (count 0,
-no fire), then a beat every 4 → counts 4, 8, 12 → turns 5, 9, 13. A custom
-integer degenerates to a single-gap list [N] that clamps immediately and
-repeats forever, exactly like `lite`'s [6] with N substituted.
-
-## [8] before: `const { firedAt, totalSends } = await driveSiblings(8);`
-
-Two closures (jiti moduleCache:false) see the same active soul and reach
-the same activation-anchored beat at turn 7. The coordinator lets exactly
-one send through; keyed on identity+count, not a session-absolute turn.
+It puts each sent message into the session history at once. The real OMP does that when the next call starts. So these tests say which message goes out and how, but not when the model reads it. The tests in real OMP sessions say that.

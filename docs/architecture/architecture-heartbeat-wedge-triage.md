@@ -1,5 +1,7 @@
 # Heartbeat-Wedge Triage — `registerHeartbeatReminderHandler`
 
+This page is a record: version 1.1.0 fixed the bug ([ADR 0001](../adr/0001-heartbeat-anchors-to-activation.md)), and the code that the page describes is gone ([ADR 0003](../adr/0003-one-soul-per-session-with-a-pinned-prompt-block.md)).
+
 **Verdict: CONFIRMED bug.** Root cause = `src/events.ts:105` (`if (!result.active) return;`)
 short-circuiting **before** the schedule advance at `src/events.ts:117-118`, combined with the
 strict-equality gate at `src/events.ts:56`. TRIAGE ONLY — no fix applied, no tracked file modified.

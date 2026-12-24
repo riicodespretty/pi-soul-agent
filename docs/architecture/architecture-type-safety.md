@@ -1,35 +1,30 @@
-# Type-cast policy (Effect-TS idioms)
+# Type-cast policy
 
-Researched against the vendored Effect 3.21.2 source (src/.effect). Splits the project's type
-casts into "replace with an Effect idiom" vs "acceptable boundary cast". Full scratch investigation
-lived in research-effect-type-safety.md (gitignored working-tree scratch).
+A cast such as `value as Soul` tells TypeScript what a value is, and nothing checks it. When the value is something else, the error shows up later and in another place. So `src/` and `.pi/` have no casts except `as const`, and new code should not add any.
 
-## Replace — unsafe or redundant casts
+No tool checks this rule. Reviewers do.
 
-- `JSON.parse(content) as T` (src/services/soul-fs.ts, readJsonFile) — untyped parse. Decode via
-  Schema instead: Schema.decodeUnknownSync / decodeUnknownEither (src/.effect/packages/effect/src/
-  Schema.ts:472, 595). The project already has SoulManifestDataSchema + decodeOrThrow and
-  ActiveSoulSchema, so validating the parsed value is machinery already present; the cast skipped it.
-- `return { _tag: "…" } as SoulHeartbeatResult` ×4 (src/commands.ts) — an object literal widened,
-  then asserted onto the union. Use `satisfies SoulHeartbeatResult` (validates the literal without
-  the unsafe widening a cast performs). Heavier alternative if the result type grows: Data.taggedEnum
-  (src/.effect/packages/effect/src/Data.ts:464) with $is/$match. Project had zero `satisfies` uses.
-- `(cause as Error).message` (src/services/soul-fs.ts) — casting an unknown catch value. Guard:
-  `cause instanceof Error ? cause.message : String(cause)`. Effect models caught defects as unknown
-  (Cause.defects, src/.effect/packages/effect/src/Cause.ts) precisely because they are not Error.
-- `[] as SoulManifest[]` (src/commands.ts) — annotate the return type instead of asserting the literal.
+## What to use instead of a cast
 
-## Keep — acceptable boundary casts, not defects
+**Data from outside: decode it with a schema.** Text from a file and entries of a saved session can hold anything. `JSON.parse` gives `unknown` here, and a schema turns it into a type:
 
-- `Object.keys(x) as Array<keyof …>` — Effect ITSELF casts identically in Record.keys
-  (src/.effect/packages/effect/src/Record.ts:958) and Struct.keys (Struct.ts:222). A TypeScript
-  limitation; no safer idiom exists. "Fixing" it would be cargo-cult ceremony.
-- `as unknown as ExtensionAPI` / `as unknown as AppRuntime` (tests) — boundary casts building test
-  doubles for an EXTERNAL SDK interface (Pi). Effect uses Layer.succeed(Tag, impl) only for its own
-  Service tags; there is no Effect idiom for a third-party interface. Flagged honestly in the test.
-- `as const` (×41) — literal narrowing, not unsafe assertions. Not a target.
+- `parseManifest` in `src/services/soul-fs.ts` decodes a `soul.json` with `SoulManifestDataSchema`.
+- `load` in `src/persistence.ts` decodes the default soul with `ActiveSoulSchema`.
+- `isLastRead` in `src/session-soul.ts` checks the details of a saved message with `isSoulDetails`.
 
-## Verdict
+**An object literal: use `satisfies`, or give the variable or the function a type.** Both check the literal. A cast does not.
 
-The project is largely type-robust already; the one real gap was the untyped JSON.parse sitting next
-to the schema that should validate it. Fix the four above; leave the three boundary casts alone.
+- `scenarios` in `tests/host/harness.ts` ends with `satisfies Record<string, Scenario>`. TypeScript checks each scenario and still knows the names of all of them.
+- `takeBeat` in `src/session-soul.ts` names its return type.
+
+**A caught error: keep it `unknown`.** A program can throw any value.
+
+- `readJsonFile` in `src/services/soul-fs.ts` puts the caught value into an error type, with `String(cause)` as its text.
+- `describeCause` in `src/helpers/notify-ui.ts` lets Effect describe the failure.
+
+**A type with a long name: take it from its source.** `AppRuntime` in `src/runtime.ts` is `ReturnType<typeof makeRuntime>`, so it changes together with the function.
+
+## Where a cast is fine
+
+- **`as const`** makes the type of a literal exact. It claims nothing that is not there.
+- **Test doubles for OMP.** `tests/fake-host.ts` implements only the few parts of OMP's interface that the plugin uses. TypeScript would ask for all of them, so the file has some casts from `unknown`. Keep them in this one file. The tests in real OMP sessions show that the real host behaves the same way.

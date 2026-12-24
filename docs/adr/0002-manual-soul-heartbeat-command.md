@@ -1,6 +1,8 @@
 # Manual /soul-heartbeat command, independent of the automatic scheduler
 
-Status: accepted — implementation pending (2026-07-13)
+Status: accepted — implemented + released v1.2.0 (ea624a7, dd8a20e, 9e1c58a). 2026-07-13.
+
+Version 1.2.1 changed the tag around the text of both heartbeats from `<soul-heartbeat-reminder>` to `<system-notice>` (fcdc31b), and the decision below shows the present format. The turn count now belongs to the session: see [ADR 0003](0003-one-soul-per-session-with-a-pinned-prompt-block.md).
 
 ## Context
 
@@ -11,9 +13,17 @@ Users want to re-ground the active Soul on demand, not wait for the next schedul
 
 Add an extension command `soul-heartbeat` (the soul-* command family) that injects the ACTIVE
 Soul's heartbeatContent on demand, reusing the scheduler's exact LLM-facing payload: customType
-"soul-heartbeat-reminder", display:false, wrapped in <soul-heartbeat-reminder type="grounding"
-no-response> … </soul-heartbeat-reminder>. It also emits a notifyUI confirmation so the hidden
-injection is observable.
+"soul-heartbeat-reminder", display:false, and this content:
+
+```text
+<system-notice>
+Soul heartbeat grounding — active soul's HEARTBEAT.md:
+
+…the text of HEARTBEAT.md…
+</system-notice>
+```
+
+It also emits a notifyUI confirmation so the hidden injection is observable.
 
 It is PURELY ADDITIVE: it neither reads nor resets the scheduler's activation-anchored count.
 That count stays lexically private to registerHeartbeatReminderHandler (the isolation ADR-0001
