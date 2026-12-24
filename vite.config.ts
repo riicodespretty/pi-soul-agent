@@ -8,5 +8,5 @@ export default defineConfig({
     exclude: ["src/.**/**/*", "node_modules/**/*"],
   },
   fmt: {},
-  lint: { options: { typeAware: true, typeCheck: true } },
+  lint: { categories: { correctness: "error" }, options: { typeAware: true, typeCheck: true } },
 });
