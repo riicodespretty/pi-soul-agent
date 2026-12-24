@@ -66,6 +66,7 @@ ln -s ~/.omp/plugins/node_modules/pi-soul-agent ~/.omp/agent/extensions/pi-soul-
 
 - OMP still loads the plugin only once.
 - Some extensions still load earlier: single files and real folders with a `package.json` in `~/.omp/agent/extensions`, and all extensions in the `.omp/extensions` folder of a project.
+- Another linked folder in `~/.omp/agent/extensions` can load earlier too. OMP reads all links at the same time, so their order can change with each start.
 - While the link exists, `omp plugin disable pi-soul-agent` does not stop the plugin. Remove the link too:
 
 ```bash
