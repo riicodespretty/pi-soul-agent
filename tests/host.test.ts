@@ -1,0 +1,113 @@
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { text } from "node:stream/consumers";
+import { beforeAll, describe, expect, it } from "vitest";
+import type { ScenarioName } from "./host/harness";
+
+const ROOT = path.join(import.meta.dirname, "..");
+const PROCESS_SECONDS = 90;
+
+/** The process that runs each scenario. All processes run at once, and take about the same time. */
+const PROCESS_OF: Record<ScenarioName, number> = {
+  "the soul is one more block after OMP's own blocks, and /soul adds one message": 1,
+  "a rewind to before the soul message sends it again": 1,
+  "/soul --clear adds one message, and a compaction between runs empties the head": 1,
+  "a resumed session sends the saved soul when the history ends with another one": 1,
+  "/soul a after a message of soul b sends soul a, although it is in the head": 1,
+  "the first soul of a session comes as a message, and OMP's own blocks stay": 1,
+  "/clear puts the soul of the session into the head": 1,
+
+  "a new session starts with the saved soul, and not with the soul of the last one": 2,
+  "a fork keeps the head and the soul message": 2,
+  "/compact right after a resume starts no call, and the beats count from it": 2,
+  "a compaction that drops the message of soul b takes soul b into the head": 2,
+  "a compaction that drops the message of soul b takes a later soul a into the head": 2,
+  "a compaction that keeps the message of soul b does not send it again": 2,
+  "a compaction that keeps the message of soul b sends a later soul a": 2,
+  "a compaction that keeps long messages does not send soul b again": 2,
+  "a compaction that keeps long messages sends a later soul a": 2,
+
+  "a compaction during a run keeps the head and sends the soul message again": 3,
+  "a compaction before the first answer sends the soul message again, but only once": 3,
+  "a compaction after the last turn starts no call, and takes soul b into the head": 3,
+  "after a context overflow, the repeated call has the soul message again": 3,
+  "a failed prompt and then /compact start no call": 3,
+  "/soul b and /soul a during a tool send nothing": 3,
+  "/soul b twice during a tool sends one message after it": 3,
+  "/soul b during an answer that breaks off waits for the next prompt": 3,
+
+  "a beat on the last turn of a run waits for the next prompt, and a compaction restarts the count": 4,
+  "a session and its subagent in the same process both get their beats": 4,
+  "Esc during a tool on a beat turn starts no call, and the beat comes once": 4,
+  "/soul b drops the due beat of soul a, and the first beat of soul b is due 6 turns later": 4,
+  "a compaction between runs drops a due beat": 4,
+  "the final yield of a subagent on a beat turn starts no call": 4,
+  "a beat after every turn comes with the call after each tool step": 4,
+  "beats keep their count through a run, and restart it at each compaction in it": 4,
+
+  "an answer that breaks off in a tool call on a beat turn starts no call": 5,
+  "/soul-heartbeat between runs starts no call, and comes with the next prompt": 5,
+  "a beat adds no call to a run with compaction off": 5,
+  "a beat adds no call after an answer that is cut off once": 5,
+  "a beat adds no call after an answer that is cut off four times": 5,
+  "a beat adds no call after a rejected request": 5,
+  "a beat adds no call after a network error": 5,
+  "a beat adds no call after a network error without retries": 5,
+  "the plugin has no handler that turns off the early start of subagents": 5,
+};
+
+/** Runs scenarios in a new process that shares nothing with this one, also not the home folder. */
+async function runHarness(bun: string, scenarios: readonly string[]) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "pi-soul-agent-host-"));
+  const { PATH, TMPDIR } = process.env;
+  const harness = spawn(
+    bun,
+    ["tests/host/harness.ts", ...scenarios.flatMap((name) => ["--scenario", name])],
+    {
+      cwd: ROOT,
+      env: { PATH, TMPDIR, LANG: "en_US.UTF-8", HOME: home },
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: PROCESS_SECONDS * 1000,
+      killSignal: "SIGKILL",
+    },
+  );
+  const [stdout, stderr, [exitCode, signal]] = await Promise.all([
+    text(harness.stdout),
+    text(harness.stderr),
+    once(harness, "close"),
+  ]);
+  fs.rmSync(home, { recursive: true, force: true });
+  return { stdout, ending: `The process ended with ${signal ?? `code ${exitCode}`}.\n${stderr}` };
+}
+
+describe("in a real OMP session", () => {
+  const failures = new Map<string, string | undefined>();
+
+  beforeAll(
+    async () => {
+      // NOTE: `bun` can be a shim, and a shim downloads its runtime again for every new home folder.
+      const bun = execFileSync("bun", ["-p", "process.execPath"], { cwd: ROOT, encoding: "utf8" });
+
+      const runs = [...new Set(Object.values(PROCESS_OF))].map(async (number) => {
+        const names = Object.entries(PROCESS_OF)
+          .filter(([, itsNumber]) => itsNumber === number)
+          .map(([name]) => name);
+        const { stdout, ending } = await runHarness(bun.trim(), names);
+        for (const name of names) failures.set(name, `It did not run. ${ending}`);
+        for (const line of stdout.split("\n").filter(Boolean)) {
+          const result: { scenario: string; failure?: string } = JSON.parse(line);
+          failures.set(result.scenario, result.failure);
+        }
+      });
+      await Promise.all(runs);
+    },
+    (PROCESS_SECONDS + 10) * 1000,
+  );
+
+  it.each(Object.keys(PROCESS_OF))("%s", (name) => {
+    expect(failures.get(name)).toBeUndefined();
+  });
+});
