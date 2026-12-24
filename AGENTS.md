@@ -43,19 +43,14 @@ release. Add a tool name to select part of the graph. For example, run
 
 A Pi coding-agent extension: activates a "SoulSpec" persona and injects it into the agent system prompt. An Effect-TS learning port of `@vtstech/pi-soul` — match Effect idiom (services, layers, `Schema`, tagged errors, `ManagedRuntime`); it is a stated goal, not incidental.
 
-## Design docs live in git notes, NOT the working tree
+## Design docs live in `docs/`
 
-The #1 gotcha. `docs/` is git-ignored agent scratch; canonical design docs are git notes anchored to the ROOT commit.
+`docs/` is the source of truth. When the GitHub wiki is on, CI copies `docs/` to it. Start with `docs/README.md`: it describes each area and links every doc. The words that the code uses are in `docs/GLOSSARY.md`, and the decisions are in `docs/adr/`.
 
-```sh
-ROOT=$(git rev-list --max-parents=0 HEAD | tail -1)
-git notes --ref=docs show $ROOT              # manifest / index of all areas
-git notes --ref=docs-domain show $ROOT       # CONTEXT.md glossary (Soul, Manifest, Level, Heartbeat, Mala, Environment…)
-git notes --ref=docs-architecture show $ROOT # module map, handler bridge, error model, findings
-```
-
-Area refs: `docs` (manifest), `docs-domain`, `docs-architecture`, `docs-history-port`, `docs-history-loader`, `docs-history-testing`, `docs-reviews`.
-First checkout, fetch them once: `git config --add remote.origin.fetch '+refs/notes/*:refs/notes/*' && git fetch origin '+refs/notes/*:refs/notes/*'`.
+- Change a doc in the same pull request as the code that it explains. Add a row for a new doc to `docs/README.md`.
+- Every file name in `docs/` is unique, whatever its folder, because the wiki has no folders. A name starts with its area, such as `architecture-overview.md`. An ADR starts with its number.
+- Edit the glossary in `docs/GLOSSARY.md`. The root `GLOSSARY.md` is only a link to it.
+- `docs/reviews/` and `docs/history-*/` are records of past work. Leave them as they are.
 
 ## Commands
 
