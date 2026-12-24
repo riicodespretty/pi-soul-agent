@@ -768,19 +768,24 @@ const scenarios = {
   },
 
   "/soul b and a message of the user during a tool send soul b once": async (open) => {
-    const host = await open({ soul: "a" });
-    await host.prompt("one");
-    host.plan(gatedTool().step, READ);
-    const run = await host.during(async () => {
-      const toolStart = host.nextTool();
-      const running = host.session.prompt("two");
-      await toolStart;
-      await host.session.prompt("/soul soul-b");
-      // NOTE: for this message, OMP moves the tool into the background and goes on without it.
-      await host.session.prompt("three", { streamingBehavior: "steer" });
-      await running;
-    });
-    assert.deepEqual({ run }, { run: ["A", "A>B", "A>B"] });
+    const rows: Record<string, string[]> = {};
+    for (const interruptMode of ["immediate", "wait"]) {
+      const host = await open({ soul: "a", settings: { interruptMode } });
+      await host.prompt("one");
+      const gate = gatedTool();
+      host.plan(gate.step, READ);
+      rows[interruptMode] = await host.during(async () => {
+        const toolStart = host.nextTool();
+        const running = host.session.prompt("two");
+        await toolStart;
+        await host.session.prompt("/soul soul-b");
+        await host.session.prompt("three", { streamingBehavior: "steer" });
+        // NOTE: in the other mode, OMP moves the tool to the background and goes on without it.
+        if (interruptMode === "wait") gate.open();
+        await running;
+      });
+    }
+    assert.deepEqual(rows, { immediate: ["A", "A>B", "A>B"], wait: ["A", "A>B", "A>B"] });
   },
 
   "a queued message that the user sends at once brings soul b or a beat, and no more calls": async (
@@ -811,7 +816,7 @@ const scenarios = {
   "/soul and a message of the user during each tool of a long run send each soul once": async (
     open,
   ) => {
-    const host = await open({ soul: "a" });
+    const host = await open({ soul: "a", settings: { interruptMode: "wait" } });
     await host.prompt("one");
     const gates = LONG_RUN.map(() => gatedTool());
     host.plan(...LONG_RUN.map((step, index) => ({ ...step, ...gates[index].step })));
