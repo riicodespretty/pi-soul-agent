@@ -15,7 +15,7 @@ This is the quality bar of the repository. Only the maintainer may lower it.
 All of them were 0 on 2026-12-24.
 
 - **Lint errors** include the warnings of Oxlint's default rules. `lint.categories` in `vite.config.ts` turns them into errors.
-- **Skipped tests** are lint errors too: `vite.config.ts` forbids `.skip` in `tests/`.
+- **Skipped tests** are lint errors too: `vite.config.ts` forbids `.skip`, `.skipIf`, `.runIf`, `.todo` and `.only` in `tests/`.
 - **Suppressions** are comments that turn a check off, such as `@ts-ignore` or `oxlint-disable`.
 - **The pre-commit hook** repairs and checks the staged files. The gate keeps the same command and runs it on all files.
 - **The gate** is `gate run` of the `go` skill. Its commands are in `.go-factory.json`. No CI job runs these checks.
@@ -25,7 +25,7 @@ All of them were 0 on 2026-12-24.
 
 1. **No session state at module level.** A session and its subagents run in one process. With shared state, they take heartbeats from each other. Owner: review.
 2. **Never join, change or reorder the system prompt blocks of OMP.** The soul is one more block at the end, so the provider's prompt cache stays valid. Owner: `bun run test`.
-3. **`src/` and `.pi/` import `@oh-my-pi/pi-coding-agent` only with `import type`.** A production install does not contain this package, and the code must not depend on OMP supplying it. Owner: `vp check`.
+3. **`src/` and `.pi/` import OMP's packages, `@oh-my-pi/*`, only with `import type`.** A production install does not contain them, and the code must not depend on OMP supplying them. Owner: `vp check`.
 4. **No `enum`.** Use string literals. Owner: the type check, through `erasableSyntaxOnly` in `tsconfig.json`.
 
 ## Gates that are off

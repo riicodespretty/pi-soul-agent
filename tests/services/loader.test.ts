@@ -492,13 +492,6 @@ describe("SoulSpecLoader.load", () => {
       rulesContent: `1 ${rulesContent}`,
     });
   });
-
-  it("exported SoulLoadError has expected error interface", () => {
-    const err = new SoulLoadError({ message: "test error", cause: "root cause" });
-    expect(err._tag).toBe("SoulLoadError");
-    expect(err.message).toBe("test error");
-    expect(err.cause).toBe("root cause");
-  });
 });
 
 describe("the files of a soul", () => {

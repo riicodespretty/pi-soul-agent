@@ -14,7 +14,12 @@ export default defineConfig({
     overrides: [
       {
         files: ["tests/**"],
-        rules: { "no-restricted-properties": ["error", { property: "skip" }] },
+        rules: {
+          "no-restricted-properties": [
+            "error",
+            ...["skip", "skipIf", "runIf", "todo", "only"].map((property) => ({ property })),
+          ],
+        },
       },
       {
         files: ["src/**", ".pi/**"],
@@ -22,9 +27,9 @@ export default defineConfig({
           "no-restricted-imports": [
             "error",
             {
-              paths: [
+              patterns: [
                 {
-                  name: "@oh-my-pi/pi-coding-agent",
+                  group: ["@oh-my-pi/**"],
                   allowTypeImports: true,
                   message: "Use `import type`. The code must not depend on OMP supplying it.",
                 },

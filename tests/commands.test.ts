@@ -376,7 +376,7 @@ describe("/soul", () => {
 });
 
 describe("/soul-info", () => {
-  it("shows the key, the folder and the level of the active soul, and its prompt with --full", async () => {
+  it("shows the key, the folder and the level of the active soul, and its prompt with --full or -f", async () => {
     const { at, host } = startSession({
       ...twoSouls,
       [ACTIVE_SOUL]: '{ "soul": "coder", "level": 2, "updatedAt": 1 }',
@@ -384,11 +384,14 @@ describe("/soul-info", () => {
 
     await host.run("soul-info");
     await host.run("soul-info", "--full");
+    await host.run("soul-info", "-f");
 
     const info = `Active soul: coder-v2 — Coder\n  Writes code\nPath: ${at("~/.pi/agent/souls/coder-v2")}\nLevel: 2`;
+    const fullInfo = `${info}\n\n\n\n── Personality\n\nWrite code.`;
     expect(host.notices).toEqual([
       { message: info, level: "info" },
-      { message: `${info}\n\n\n\n── Personality\n\nWrite code.`, level: "info" },
+      { message: fullInfo, level: "info" },
+      { message: fullInfo, level: "info" },
     ]);
   });
 
@@ -519,6 +522,16 @@ describe("/soul --heartbeat (persist-and-warn on sub-Level-3 soul)", () => {
     expect(saved).toMatchObject({ soul: "coder-v2", level: 3, heartbeatMode: "lite" });
     expect(notices).toEqual([
       { message: "Heartbeat mode set to lite. Takes effect on the next turn.", level: "info" },
+    ]);
+  });
+
+  it("warns about an interval of more than 1000 turns, and saves it", async () => {
+    const { notices, saved } = await setHeartbeatMode(3, "off", "5000");
+
+    expect(saved).toMatchObject({ heartbeatMode: 5000 });
+    expect(notices).toEqual([
+      { message: expect.stringContaining("5000 is very large"), level: "warning" },
+      { message: "Heartbeat mode set to 5000. Takes effect on the next turn.", level: "info" },
     ]);
   });
 
@@ -666,6 +679,8 @@ describe("tab completion of /soul", () => {
     await host.emit("session_start");
 
     expect(host.complete("soul", "")).toEqual([coder, zen]);
+    expect(host.complete("soul", "coder")).toEqual([coder]);
+    expect(host.complete("soul", "Coder")).toEqual([]);
     expect(host.complete("soul", "riico/")).toEqual([zen]);
     expect(host.complete("soul", "zen")).toEqual([]);
   });
