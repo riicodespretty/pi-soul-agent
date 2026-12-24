@@ -2,18 +2,11 @@ import { describe, it, expect } from "@effect/vitest";
 import { MutableRef } from "effect";
 import { beforeEach, onTestFinished, vi } from "vitest";
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
-import { registerSoulCommand, registerSoulListCommand } from "../src/commands";
 import { registerBeforeAgentStartHandler, registerSessionStartHandler } from "../src/events";
-import { ActiveSoulPersistence } from "../src/persistence";
-import { makeRuntime, type AppRuntime } from "../src/runtime";
+import type { AppRuntime } from "../src/runtime";
 import type { HeartbeatMode } from "../src/types";
-import {
-  createFakeHost,
-  createTestRuntime,
-  DEFAULT_SOURCE,
-  stubTempHome,
-  type MockSoulManifest,
-} from "./helpers";
+import { createFakeHost } from "./fake-host";
+import { createTestRuntime, stubFolders } from "./helpers";
 
 type Handler = (event: unknown, ctx: unknown) => Promise<void> | void;
 
@@ -225,32 +218,38 @@ describe("registerHeartbeatReminderHandler — activation-anchored scheduler", (
   });
 });
 
-const saveSoul = (runtime: AppRuntime, level: number) =>
-  runtime.runPromise(
-    ActiveSoulPersistence.use((persistence) => persistence.save(DEFAULT_SOURCE.name, level)),
-  );
+const zen = {
+  "~/.openclaw/souls/clawsouls/zen/soul.json":
+    '{ "displayName": "Zen", "files": { "soul": "SOUL.md", "identity": "IDENTITY.md" } }',
+  "~/.openclaw/souls/clawsouls/zen/SOUL.md": "Be brief.",
+  "~/.openclaw/souls/clawsouls/zen/IDENTITY.md": "I am Zen.",
+};
+const zenIsSaved = {
+  ...zen,
+  "~/.pi/agent/.active-soul.json": '{ "soul": "zen", "level": 2, "updatedAt": 1 }',
+};
 
 describe("registerSessionStartHandler", () => {
-  const startHost = (souls?: MockSoulManifest[]) => {
+  const startHost = (files: Record<string, string>) => {
+    stubFolders(files);
+    const { logger, runtime } = createTestRuntime();
     const host = createFakeHost();
-    const runtime = createTestRuntime(souls);
     registerSessionStartHandler(host.pi, runtime, MutableRef.make([]));
-    return { host, runtime };
+    return { host, logger };
   };
-  const autoLoaded = { message: "Soul auto-loaded: Senior DevOps Engineer", level: "info" };
+  const autoLoaded = { message: "Soul auto-loaded: Zen", level: "info" };
 
-  it("shows that the saved soul is loaded when a session starts", async () => {
-    const { host, runtime } = startHost();
-    await saveSoul(runtime, 3);
+  it("shows that the saved soul is loaded when a session starts, and logs nothing about missing folders", async () => {
+    const { host, logger } = startHost(zenIsSaved);
 
     await host.emit("session_start");
 
     expect(host.notices).toEqual([autoLoaded]);
+    expect(logger.warn).not.toHaveBeenCalled();
   });
 
   it("shows it again when the user switches to a new session, and not on resume or fork", async () => {
-    const { host, runtime } = startHost();
-    await saveSoul(runtime, 3);
+    const { host } = startHost(zenIsSaved);
     await host.emit("session_start");
 
     await host.emit("session_switch", { reason: "resume" });
@@ -262,7 +261,7 @@ describe("registerSessionStartHandler", () => {
   });
 
   it("counts the available souls when none is saved", async () => {
-    const { host } = startHost([{ name: "alpha" }, { name: "beta" }]);
+    const { host } = startHost({ ...zen, "souls/alpha/soul.json": "{}" });
 
     await host.emit("session_start");
 
@@ -271,20 +270,26 @@ describe("registerSessionStartHandler", () => {
     ]);
   });
 
-  it("still lists every soul after one of them is activated", async () => {
-    const { host, runtime } = startHost([{ name: "alpha" }, { name: "beta" }]);
-    registerSoulCommand(host.pi, runtime, MutableRef.make([]));
-    registerSoulListCommand(host.pi, runtime, MutableRef.make([]));
+  it("shows why the saved soul cannot be loaded", async () => {
+    const { host } = startHost({
+      ...zenIsSaved,
+      "~/.openclaw/souls/clawsouls/zen/soul.json": "{ not json",
+    });
+
     await host.emit("session_start");
-    await host.run("soul", "alpha");
 
-    await host.run("soul-list");
-
-    expect(host.notices.at(-1)?.message).toMatch(/^alpha [^]*\nbeta /);
+    expect(host.notices).toEqual([
+      {
+        message: expect.stringMatching(
+          /^Error in session_start: SoulLoadError: Failed to parse .*\/zen\/soul\.json: .*JSON/,
+        ),
+        level: "error",
+      },
+    ]);
   });
 
   it("tells a user without souls how to add one, as information and not as an error", async () => {
-    const { host } = startHost([]);
+    const { host } = startHost({});
 
     await host.emit("session_start");
 
@@ -296,23 +301,16 @@ describe("registerSessionStartHandler", () => {
     ]);
   });
 
-  it("loads the saved soul when a search folder is missing, and logs the failed scan to the host", async () => {
-    stubTempHome({
-      ".openclaw/souls/clawsouls/zen/soul.json": JSON.stringify({ displayName: "Zen" }),
-      ".openclaw/souls/clawsouls/zen/SOUL.md": "Breathe.",
-      ".pi/agent/.active-soul.json": JSON.stringify({ soul: "zen", level: 2, updatedAt: 1 }),
-    });
+  it("loads the saved soul when a search folder cannot be read, and logs that to the host", async () => {
     const consoleLog = vi.spyOn(console, "log").mockImplementation(() => {});
     onTestFinished(() => consoleLog.mockRestore());
-    const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
-    const host = createFakeHost();
-    registerSessionStartHandler(host.pi, makeRuntime(logger), MutableRef.make([]));
+    const { host, logger } = startHost({ ...zenIsSaved, "~/.pi/agent/souls": "not a folder" });
 
     await host.emit("session_start");
 
-    expect(host.notices).toEqual([{ message: "Soul auto-loaded: Zen", level: "info" }]);
-    expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
-      expect.stringContaining(".pi/agent/souls"),
+    expect(host.notices).toEqual([autoLoaded]);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringMatching(/Failed to read .*\/\.pi\/agent\/souls: BadResource/),
       {},
     );
     expect(consoleLog).not.toHaveBeenCalled();
@@ -323,15 +321,9 @@ describe("registerBeforeAgentStartHandler", () => {
   const prompt = { reason: "prompt", prompt: "hi" };
 
   it("adds the soul as a block of its own after the blocks of the host", async () => {
+    stubFolders(zenIsSaved);
     const host = createFakeHost();
-    const runtime = createTestRuntime([
-      {
-        name: DEFAULT_SOURCE.name,
-        contents: { "SOUL.md": "Be brief.", "IDENTITY.md": "I am Ops." },
-      },
-    ]);
-    registerBeforeAgentStartHandler(host.pi, runtime);
-    await saveSoul(runtime, 2);
+    registerBeforeAgentStartHandler(host.pi, createTestRuntime().runtime);
     const systemPrompt = ["You are a coding agent.", "Follow the rules."];
 
     const results = await host.emit("before_agent_start", { ...prompt, systemPrompt });
@@ -341,7 +333,7 @@ describe("registerBeforeAgentStartHandler", () => {
         systemPrompt: [
           "You are a coding agent.",
           "Follow the rules.",
-          "\n\n── Personality\n\nBe brief.\n\n── Identity\n\nI am Ops.",
+          "\n\n── Personality\n\nBe brief.\n\n── Identity\n\nI am Zen.",
         ],
       },
     ]);
@@ -349,8 +341,9 @@ describe("registerBeforeAgentStartHandler", () => {
   });
 
   it("leaves the system prompt alone without a soul", async () => {
+    stubFolders(zen);
     const host = createFakeHost();
-    registerBeforeAgentStartHandler(host.pi, createTestRuntime());
+    registerBeforeAgentStartHandler(host.pi, createTestRuntime().runtime);
 
     const results = await host.emit("before_agent_start", { ...prompt, systemPrompt: ["A", "B"] });
 

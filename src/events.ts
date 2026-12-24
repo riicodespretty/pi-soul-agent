@@ -1,7 +1,6 @@
-import { Effect, Option, pipe } from "effect";
+import { Effect, Option } from "effect";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
-import { scanSouls, type KnownSouls } from "./commands";
-import { NoSoulsFoundError } from "./errors";
+import { NO_SOULS_FOUND, scanSouls, type KnownSouls } from "./commands";
 import type { AppRuntime } from "./runtime";
 import { SoulSpecLoader } from "./loader";
 import { ActiveSoulPersistence } from "./persistence";
@@ -39,7 +38,7 @@ export function registerHeartbeatReminderHandler(pi: ExtensionAPI, runtime: AppR
       }
 
       const loader = yield* SoulSpecLoader;
-      const manifest = yield* loader.getSoul(soul.soul, soul.level);
+      const { manifest } = yield* loader.load(soul.soul, soul.level);
       const content = Option.fromNullishOr(manifest.heartbeatContent);
 
       return {
@@ -126,41 +125,20 @@ export function registerSessionStartHandler(
 ): void {
   const preloadSoul = async (ctx: ExtensionContext) => {
     const preloadPipeline = Effect.gen(function* () {
-      yield* scanSouls(knownSouls);
+      const souls = yield* scanSouls(knownSouls);
       const persistence = yield* ActiveSoulPersistence;
       const activeSoul = yield* persistence.load();
 
       if (Option.isSome(activeSoul)) {
         const soul = activeSoul.value;
         const loader = yield* SoulSpecLoader;
-        const result = yield* loader.getSoul(soul.soul, soul.level);
-        notifyUI(ctx, `Soul auto-loaded: ${result.displayName}`, "info");
+        const { manifest } = yield* loader.load(soul.soul, soul.level);
+        notifyUI(ctx, `Soul auto-loaded: ${manifest.displayName}`, "info");
+      } else if (souls.length > 0) {
+        const count = souls.length;
+        notifyUI(ctx, `Souls available (${count}). Use /soul <name> to activate one.`, "info");
       } else {
-        const loader = yield* SoulSpecLoader;
-        const souls = yield* loader.listSouls().pipe(
-          Effect.catchIf(
-            (error) => error.cause instanceof NoSoulsFoundError,
-            () => Effect.succeed([]),
-          ),
-        );
-        pipe(
-          souls,
-          Option.liftPredicate((s) => s.length > 0),
-          Option.match({
-            onNone: () =>
-              notifyUI(
-                ctx,
-                "No souls found. Create a souls/ directory with soul.json files.",
-                "info",
-              ),
-            onSome: (s) =>
-              notifyUI(
-                ctx,
-                `Souls available (${s.length}). Use /soul <name> to activate one.`,
-                "info",
-              ),
-          }),
-        );
+        notifyUI(ctx, NO_SOULS_FOUND, "info");
       }
     });
 
@@ -198,7 +176,7 @@ export function registerBeforeAgentStartHandler(pi: ExtensionAPI, runtime: AppRu
 
       const soul = activeSoul.value;
       const loader = yield* SoulSpecLoader;
-      const manifest = yield* loader.getSoul(soul.soul, soul.level);
+      const { manifest } = yield* loader.load(soul.soul, soul.level);
 
       return { systemPrompt: [...event.systemPrompt, buildSystemPrompt(manifest, soul.level)] };
     });

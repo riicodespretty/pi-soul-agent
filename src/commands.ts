@@ -1,13 +1,12 @@
 import { Data, Effect, MutableRef, Option, pipe } from "effect";
 import type { ExtensionAPI, ExtensionCommandContext } from "@oh-my-pi/pi-coding-agent";
 import type { AppRuntime } from "./runtime";
-import type { HeartbeatMode, ParsedSoulCommand, SoulManifest } from "./types";
-import { SoulSpecLoader } from "./loader";
+import type { HeartbeatMode, ParsedSoulCommand } from "./types";
+import { SoulSpecLoader, type LoadedSoul } from "./loader";
 import { ActiveSoulPersistence } from "./persistence";
 import { buildSystemPrompt } from "./system-prompt";
 import { renderHeartbeatNotice } from "./heartbeat-notice";
 import { describeCause, notifyUI } from "./helpers/notify-ui";
-import { logWarning } from "./logger";
 
 export function parseSoulCommandArgs(args: string): ParsedSoulCommand {
   const trimmed = args.trim();
@@ -73,26 +72,21 @@ export function heartbeatLevelNotice(mode: HeartbeatMode, level: number): string
   return "Heartbeat needs level 3 to send reminders; will activate when this soul is loaded at level 3.";
 }
 
-function soulLineParts(soul: SoulManifest): { namePart: string; summary: string } {
-  const summary = soul.disclosure?.summary ?? soul.description ?? "";
-  const namePart =
-    soul.displayName === soul.name ? soul.name : `${soul.name} — ${soul.displayName}`;
+export const NO_SOULS_FOUND = "No souls found. Create a souls/ directory with soul.json files.";
+
+function soulLineParts({ key, manifest }: LoadedSoul): { namePart: string; summary: string } {
+  const summary = manifest.disclosure?.summary ?? manifest.description ?? "";
+  const namePart = manifest.displayName === key ? key : `${key} — ${manifest.displayName}`;
   return { namePart, summary };
 }
 
 /** The souls that tab completion offers. OMP reads completions synchronously, so a scan comes first. */
-export type KnownSouls = MutableRef.MutableRef<readonly SoulManifest[]>;
+export type KnownSouls = MutableRef.MutableRef<readonly LoadedSoul[]>;
 
-/** Reads the souls from disk into `knownSouls`. A failed scan is logged and keeps the old souls. */
+/** Reads the souls from disk into `knownSouls`, and returns them. */
 export function scanSouls(knownSouls: KnownSouls) {
-  return Effect.gen(function* () {
-    // NOTE: the shared loader lists only what it has cached, so a scan needs a loader of its own.
-    const loader = yield* SoulSpecLoader.make;
-    MutableRef.set(knownSouls, yield* loader.listSouls());
-  }).pipe(
-    Effect.catchCause((cause) =>
-      logWarning("commands", `Cannot list the souls: ${describeCause(cause)}`),
-    ),
+  return SoulSpecLoader.use((loader) => loader.list()).pipe(
+    Effect.map((souls) => MutableRef.setAndGet(knownSouls, souls)),
   );
 }
 
@@ -102,7 +96,7 @@ export function scanSouls(knownSouls: KnownSouls) {
 
 /**
  * Register the `/soul-list` command.
- * Lists all available SoulSpec personas by name (level 1 metadata).
+ * Lists all available SoulSpec personas by key (level 1 metadata).
  */
 export function registerSoulListCommand(
   pi: ExtensionAPI,
@@ -112,34 +106,14 @@ export function registerSoulListCommand(
   pi.registerCommand("soul-list", {
     description: "List all available SoulSpec personas",
     handler: async (_args: string, ctx: ExtensionCommandContext) => {
-      await runtime.runPromise(scanSouls(knownSouls));
+      const souls = await runtime.runPromise(scanSouls(knownSouls));
 
-      const listSoulsPipeline = Effect.gen(function* () {
-        const loader = yield* SoulSpecLoader;
-        return yield* loader.listSouls();
-      });
-
-      const result = await runtime.runPromise(
-        Effect.matchCause(listSoulsPipeline, {
-          onSuccess: (souls) => ({ _tag: "success" as const, souls }),
-          onFailure: (cause) => ({
-            _tag: "error" as const,
-            message: `Error listing souls: ${describeCause(cause)}`,
-          }),
-        }),
-      );
-
-      if (result._tag === "error") {
-        notifyUI(ctx, result.message, "error");
+      if (souls.length === 0) {
+        notifyUI(ctx, NO_SOULS_FOUND, "error");
         return;
       }
 
-      if (result.souls.length === 0) {
-        notifyUI(ctx, "No souls found. Create a souls/ directory with soul.json files.", "error");
-        return;
-      }
-
-      const lines = result.souls.map((s) => {
+      const lines = souls.map((s) => {
         const { namePart, summary } = soulLineParts(s);
         return summary ? `${namePart}\n  ${summary}` : namePart;
       });
@@ -158,9 +132,9 @@ export function activateSoulPipeline(soulName: string, level: number) {
     const loader = yield* SoulSpecLoader;
     const persistence = yield* ActiveSoulPersistence;
 
-    const manifest = yield* loader.getSoul(soulName, level);
+    const { key, manifest } = yield* loader.load(soulName, level);
     const systemPrompt = buildSystemPrompt(manifest, level);
-    yield* persistence.save(manifest.name, level);
+    yield* persistence.save(key, level);
     return { manifest, systemPrompt } as const;
   });
 }
@@ -228,15 +202,15 @@ export function registerSoulCommand(
       }
 
       return MutableRef.get(knownSouls)
-        .filter((s) => s.name.startsWith(prefix))
+        .filter((s) => s.key.startsWith(prefix))
         .map((s) => ({
-          value: s.name,
-          label: s.displayName,
-          description: s.disclosure?.summary ?? s.description ?? "",
+          value: s.key,
+          label: s.manifest.displayName,
+          description: soulLineParts(s).summary,
         }));
     },
     handler: async (args: string, ctx: ExtensionCommandContext) => {
-      await runtime.runPromise(scanSouls(knownSouls));
+      const souls = await runtime.runPromise(scanSouls(knownSouls));
 
       const parsed = parseSoulCommandArgs(args);
 
@@ -348,28 +322,13 @@ export function registerSoulCommand(
 
       // No soul name provided — show usage
       if (!parsed.soulName) {
-        const listSoulsPipeline = Effect.gen(function* () {
-          const loader = yield* SoulSpecLoader;
-          return yield* loader.listSouls();
-        });
-
-        const result = await runtime.runPromise(
-          Effect.matchCause(listSoulsPipeline, {
-            onSuccess: (souls) => ({ _tag: "success" as const, souls }),
-            onFailure: (cause) => ({
-              _tag: "error" as const,
-              message: `Error listing souls: ${describeCause(cause)}`,
-            }),
-          }),
-        );
-
-        if (result._tag === "error") {
-          notifyUI(ctx, result.message, "error");
+        if (souls.length === 0) {
+          notifyUI(ctx, NO_SOULS_FOUND, "error");
           return;
         }
 
         let msg = "Usage: /soul <soul-name>\n\nAvailable souls:\n";
-        for (const s of result.souls) {
+        for (const s of souls) {
           const { namePart, summary } = soulLineParts(s);
           msg += `\n  \u2022 **${namePart}**`;
           if (summary) msg += `\n    ${summary}`;
@@ -454,14 +413,12 @@ export function registerSoulInfoCommand(
 
         const active = loaded.value;
         const loader = yield* SoulSpecLoader;
-        const soulPath = yield* loader.resolveSoulPath(active.soul);
-        const manifest = yield* loader.getSoul(active.soul, active.level);
-        const systemPrompt = showFull ? buildSystemPrompt(manifest, active.level) : null;
+        const soul = yield* loader.load(active.soul, active.level);
+        const systemPrompt = showFull ? buildSystemPrompt(soul.manifest, active.level) : null;
 
         return {
           _tag: "active" as const,
-          manifest,
-          soulPath,
+          soul,
           level: active.level,
           systemPrompt,
         };
@@ -487,12 +444,12 @@ export function registerSoulInfoCommand(
         return;
       }
 
-      const { manifest, soulPath, level, systemPrompt } = result;
-      const { namePart, summary } = soulLineParts(manifest);
+      const { soul, level, systemPrompt } = result;
+      const { namePart, summary } = soulLineParts(soul);
 
       let msg = `Active soul: ${namePart}`;
       if (summary) msg += `\n  ${summary}`;
-      msg += `\nPath: ${soulPath}`;
+      msg += `\nPath: ${soul.path}`;
       msg += `\nLevel: ${level}`;
 
       if (systemPrompt) {
@@ -530,7 +487,7 @@ export function soulHeartbeatPipeline() {
     }
 
     const loader = yield* SoulSpecLoader;
-    const manifest = yield* loader.getSoul(soul.soul, soul.level);
+    const { manifest } = yield* loader.load(soul.soul, soul.level);
     const content = Option.fromNullishOr(manifest.heartbeatContent);
     if (Option.isNone(content)) {
       return SoulHeartbeatResult.NoHeartbeatContent();

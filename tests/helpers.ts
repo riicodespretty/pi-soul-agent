@@ -1,23 +1,12 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { Effect, Layer, Logger, ManagedRuntime } from "effect";
 import { onTestFinished, vi } from "vitest";
-import * as FileSystem from "effect/FileSystem";
-import { systemError } from "effect/PlatformError";
-import { layer as NodePathLayer } from "@effect/platform-node/NodePath";
-import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
-import { SOUL_SEARCH_PATHS, SoulSpecLoader } from "../src/loader";
-import { ActiveSoulPersistence } from "../src/persistence";
-import type { AppRuntime } from "../src/runtime";
-import { expandHome, parseManifest } from "../src/services/soul-fs";
-import type { DeepPartial, SoulFiles, SoulManifest, SoulManifestData } from "../src/types";
+import { makeRuntime } from "../src/runtime";
+import type { SoulManifestData } from "../src/types";
 
-export type MockSoulManifest = DeepPartial<SoulManifestData> & {
-  readonly name: string;
-  readonly soulPath?: string;
-  readonly contents?: Record<string, string>;
-};
+// NOTE: a test that maps no folders must not reach the souls of the user.
+vi.stubEnv("HOME", "/nonexistent");
 
 export const DEFAULT_SOURCE: SoulManifestData = {
   specVersion: "0.5",
@@ -67,167 +56,38 @@ export const DEFAULT_SOURCE: SoulManifestData = {
   actuators: {},
 };
 
-export const MOCK_SOUL_MANIFEST: SoulManifest = parseManifest(DEFAULT_SOURCE);
-
-const enoent = (method: string, path: string) =>
-  systemError({
-    _tag: "NotFound",
-    module: "FileSystem",
-    method,
-    description: "No such file or directory",
-    pathOrDescriptor: path,
-  });
-
-type EventHandler = (event: unknown, ctx: unknown) => unknown;
-type CommandOptions = Parameters<ExtensionAPI["registerCommand"]>[1];
-
-/** One fake OMP session. It records what the user sees and what the model receives. */
-export function createFakeHost() {
-  const handlers = new Map<string, EventHandler[]>();
-  const commands = new Map<string, CommandOptions>();
-  const notices: { message: string; level: string }[] = [];
-  const sent: unknown[] = [];
-
-  const api: unknown = {
-    on(event: string, handler: EventHandler) {
-      handlers.set(event, [...(handlers.get(event) ?? []), handler]);
-    },
-    registerCommand(name: string, options: CommandOptions) {
-      commands.set(name, options);
-    },
-    sendMessage(message: unknown) {
-      sent.push(message);
-    },
-  };
-  const context: unknown = {
-    hasUI: true,
-    ui: {
-      notify(message: string, level: string) {
-        notices.push({ message, level });
-      },
-    },
-  };
-  const commandContext = context as Parameters<CommandOptions["handler"]>[1];
-  const pi = api as ExtensionAPI;
-
-  return {
-    pi,
-    notices,
-    sent,
-    /** Sends an event to its handlers in order and returns their results. */
-    async emit(event: string, payload: object = {}) {
-      const results: unknown[] = [];
-      for (const handler of handlers.get(event) ?? []) {
-        results.push(await handler({ type: event, ...payload }, context));
-      }
-      return results;
-    },
-    async run(command: string, args = "") {
-      await commands.get(command)?.handler(args, commandContext);
-    },
-    complete(command: string, prefix: string) {
-      return commands.get(command)?.getArgumentCompletions?.(prefix);
-    },
-  };
-}
-
-/** The services of one extension instance over the mock file system. It writes no logs. */
-export function createTestRuntime(souls?: MockSoulManifest[]): AppRuntime {
-  return ManagedRuntime.make(
-    Layer.mergeAll(SoulSpecLoader.layer, ActiveSoulPersistence.layer).pipe(
-      Layer.provideMerge(Layer.mergeAll(createMockFsLayer(souls), NodePathLayer, Logger.layer([]))),
-    ),
-  );
-}
-
-/** Points `HOME` to a new temporary folder that holds `files`, until the test ends. */
-export function stubTempHome(files: Record<string, string>) {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "pi-soul-agent-"));
+/**
+ * Maps the home folder and the working folder to new temporary folders until the test ends.
+ * They hold only `files`: the text of each file by its path, which starts with `~/` or is
+ * relative to the working folder. Returns a function that gives the real path of such a path.
+ */
+export function stubFolders(files: Record<string, string> = {}) {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pi-soul-agent-")));
+  const home = path.join(root, "home");
+  const cwd = path.join(root, "project");
+  const at = (file: string) =>
+    file.startsWith("~/") ? path.join(home, file.slice(2)) : path.join(cwd, file);
+  fs.mkdirSync(home);
+  fs.mkdirSync(cwd);
   for (const [file, text] of Object.entries(files)) {
-    fs.mkdirSync(path.dirname(path.join(home, file)), { recursive: true });
-    fs.writeFileSync(path.join(home, file), text);
+    fs.mkdirSync(path.dirname(at(file)), { recursive: true });
+    fs.writeFileSync(at(file), text);
   }
+
   const previousHome = process.env.HOME;
+  const previousCwd = process.cwd();
   vi.stubEnv("HOME", home);
+  process.chdir(cwd);
   onTestFinished(() => {
     vi.stubEnv("HOME", previousHome);
-    fs.rmSync(home, { recursive: true, force: true });
+    process.chdir(previousCwd);
+    fs.rmSync(root, { recursive: true, force: true });
   });
+  return at;
 }
 
-export function createMockFsLayer(souls: MockSoulManifest[] = [MOCK_SOUL_MANIFEST]) {
-  const expand = (p: string) => Effect.runSync(Effect.provide(expandHome(p), NodePathLayer));
-
-  const dirs: Record<string, string[]> = {};
-  for (const p of SOUL_SEARCH_PATHS) dirs[expand(p)] = [];
-  const mkdir = (p: string) => (dirs[p] ??= []);
-
-  const fileSystem: Record<string, string> = {};
-
-  for (const soul of souls) {
-    const { soulPath, contents, ...manifestFields } = soul;
-    const merged: MockSoulManifest = {
-      ...DEFAULT_SOURCE,
-      ...manifestFields,
-    };
-    const soulName = merged.name;
-    const baseDir = soulPath ?? expand(SOUL_SEARCH_PATHS[0]);
-    const soulDir = `${baseDir}/${soulName}`;
-
-    mkdir(baseDir).push(soulName);
-    mkdir(soulDir);
-
-    // Write soul.json
-    fileSystem[`${soulDir}/soul.json`] = JSON.stringify(merged);
-
-    // Auto-create content files from manifest.files entries (empty content)
-    const mf = merged.files;
-    if (mf) {
-      (Object.keys(mf) as Array<keyof SoulFiles>).forEach((key) => {
-        const path = mf[key];
-        if (path) fileSystem[`${soulDir}/${path}`] = "";
-      });
-    }
-    const examples = merged.examples;
-    if (examples) {
-      if (examples.good) fileSystem[`${soulDir}/${examples.good}`] = "";
-      if (examples.bad) fileSystem[`${soulDir}/${examples.bad}`] = "";
-    }
-    if (contents) {
-      for (const [path, body] of Object.entries(contents)) {
-        fileSystem[`${soulDir}/${path}`] = body;
-      }
-    }
-  }
-
-  // 3. Writable storage for runtime writes (e.g. persistence files)
-  const writableFs: Record<string, string> = {};
-
-  // 4. Helper: check existence across all stores
-  const existsInMock = (path: string) => path in dirs || path in fileSystem || path in writableFs;
-
-  // 5. Build the layer
-  return FileSystem.layerNoop({
-    exists: (path) => Effect.succeed(existsInMock(path)),
-    readFileString: (path) => {
-      if (path in writableFs) return Effect.succeed(writableFs[path]);
-      if (path in fileSystem) return Effect.succeed(fileSystem[path]);
-      return Effect.fail(enoent("readFileString", path));
-    },
-    readDirectory: (path) => {
-      const c = dirs[path];
-      if (c !== undefined) return Effect.succeed([...c]);
-      return Effect.fail(enoent("readDirectory", path));
-    },
-    makeDirectory: (_path: string, _options?: { readonly recursive?: boolean }) =>
-      Effect.succeed(undefined),
-    writeFileString: (path: string, content: string) =>
-      Effect.sync(() => {
-        writableFs[path] = content;
-      }),
-    remove: (path: string) =>
-      Effect.sync(() => {
-        delete writableFs[path];
-      }),
-  });
+/** The services of one extension instance over the real file system. `logger` records its calls. */
+export function createTestRuntime() {
+  const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+  return { logger, runtime: makeRuntime(logger) };
 }

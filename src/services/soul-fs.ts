@@ -20,32 +20,31 @@ export function expandHome(p: string) {
   });
 }
 
-export function parseManifest(raw: unknown): SoulManifest {
-  if (!Predicate.isObject(raw)) {
-    return decodeOrThrow(SoulManifestDataSchema, raw);
+/** Decode the JSON value `raw` of the manifest `file`. */
+export function parseManifest(
+  raw: unknown,
+  file: string,
+): Effect.Effect<SoulManifest, ManifestParseError> {
+  let input = raw;
+  if (Predicate.isObject(raw)) {
+    const recommendedSkills = Array.isArray(raw.recommendedSkills)
+      ? raw.recommendedSkills
+      : Array.isArray(raw.skills)
+        ? raw.skills
+        : [];
+    input = { ...raw, recommendedSkills };
   }
 
-  const skillsInput = Array.isArray(raw.recommendedSkills)
-    ? raw.recommendedSkills
-    : Array.isArray(raw.skills)
-      ? raw.skills
-      : [];
-
-  return decodeOrThrow(SoulManifestDataSchema, {
-    ...raw,
-    recommendedSkills: skillsInput,
-  });
-}
-
-function decodeOrThrow<A>(schema: S.Decoder<A>, input: unknown): A {
-  try {
-    return S.decodeUnknownSync(schema)(input);
-  } catch (cause: unknown) {
-    throw new ManifestParseError({
-      message: `Failed to parse manifest: ${cause instanceof Error ? cause.message : String(cause)}`,
-      cause,
-    });
-  }
+  return S.decodeUnknownEffect(SoulManifestDataSchema)(input).pipe(
+    Effect.mapError(
+      (cause) =>
+        new ManifestParseError({
+          message: `Failed to parse ${file}: ${cause.message}`,
+          path: file,
+          cause,
+        }),
+    ),
+  );
 }
 
 // ── File reading ──
@@ -58,26 +57,18 @@ export function readJsonFile(
   fs: FileSystem,
   soulPath: string,
 ): Effect.Effect<unknown, FileSystemError | ManifestParseError> {
-  return fs.readFileString(soulPath).pipe(
+  return readTextFile(fs, soulPath).pipe(
     Effect.flatMap((content) =>
       Effect.try({
         try: (): unknown => JSON.parse(content),
         catch: (cause) =>
           new ManifestParseError({
-            message: `Failed to parse ${soulPath}`,
+            message: `Failed to parse ${soulPath}: ${String(cause)}`,
             path: soulPath,
             cause,
           }),
       }),
     ),
-    Effect.mapError((cause) => {
-      if (cause instanceof ManifestParseError) return cause;
-      return new FileSystemError({
-        message: `Failed to read ${soulPath}`,
-        path: soulPath,
-        cause,
-      });
-    }),
   );
 }
 
@@ -92,7 +83,7 @@ export function readTextFile(
     Effect.mapError(
       (cause) =>
         new FileSystemError({
-          message: `Failed to read ${soulPath}`,
+          message: `Failed to read ${soulPath}: ${cause.reason._tag}`,
           path: soulPath,
           cause,
         }),
