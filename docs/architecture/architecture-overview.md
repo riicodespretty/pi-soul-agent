@@ -38,7 +38,7 @@ OMP calls the default export of `.pi/extensions/soul.ts` once for each open sess
 - **The schedule**: the turns since the activation or the last compaction, and whether a heartbeat waits.
 - **Whether the model has answered the last prompt.** If OMP compacts before that, the plugin sends a lost soul notice again at once.
 
-It does not store which soul the model read last. It finds that in the session history each time. Only a notice that OMP still has in its queue is not there yet, so the state remembers it until the next turn or the run ends. [ADR 0003](../adr/0003-one-soul-per-session-with-a-pinned-prompt-block.md) has the rules and the reasons.
+It does not store which soul the model read last. It finds that in the session history each time. Only a notice that OMP still has in its queue is not there yet, so the state remembers it until the next turn ends. [ADR 0003](../adr/0003-one-soul-per-session-with-a-pinned-prompt-block.md) has the rules and the reasons.
 
 ## Events
 
@@ -50,7 +50,6 @@ It does not store which soul the model read last. It finds that in the session h
 | `session_compact`    | Restarts the heartbeats. Between two runs, the next prompt then pins a new head block. Before the first answer to a prompt, it sends a lost soul notice again.                                |
 | `before_agent_start` | Adds the head block after the blocks of OMP, and sends at most one message with the prompt. Does nothing on `revive`, when OMP wakes a parked subagent.                                       |
 | `turn_end`           | Counts the turn, and checks whether the system prompt still has the head block. If the run surely goes on, it sends at most one message.                                                      |
-| `agent_end`          | Forgets the soul notice that OMP had in its queue. From here on, the history has every message.                                                                                               |
 
 The plugin has no handler for tool events, on purpose: ADR 0003 says why.
 

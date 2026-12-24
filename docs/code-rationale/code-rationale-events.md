@@ -24,11 +24,12 @@ A step that pauses, such as reading a file, would break this without an error.
 
 ## When a run goes on
 
-After a turn, the model surely gets another call only when OMP has run the tools of its answer and nothing has stopped the run. The event shows four signs that no call may follow:
+After a turn, the model surely gets another call only when OMP has run the tools of its answer and nothing has stopped the run. The event shows five signs that no call may follow:
 
 - **No tool result.** The answer called no tool, so the run ends.
 - **A `yield`.** It hands over the result of a subagent and ends its run.
 - **A failed tool.** OMP cut it off because the run was stopped, or did not run it because the answer was cut off. The event does not say why a tool failed, so an ordinary failure counts too, and the message waits for one more step. A few tools report no failure when they are cut off, which is a [known limit](../adr/0003-one-soul-per-session-with-a-pinned-prompt-block.md#known-limits).
+- **A tool that goes on in the background.** Its details have an `async` job with the state `running`. The model can start such a job itself, and then the message only comes one step later. But OMP also moves a running command to the background when the user sends a waiting message at once. This stops the run. OMP asks the plugin before it delivers the message of the user, so a soul notice or a heartbeat goes with it. Sent at the end of the turn, it would cost one more call.
 - **An answer with the stop reason `error`.** Its tools count as failed too, but there is one exception. Cursor runs its tools itself, while the model still writes. When the answer breaks off after that, the results are good ones, and the run is over all the same.
 
 A turn with the stop reason `error` is not an answer. OMP repeats the call, so the model still has to read the message of this prompt.
@@ -41,9 +42,12 @@ A turn with the stop reason `error` is not an answer. OMP repeats the call, so t
 - After a compaction, it begins at the entry that the compaction names in `firstKeptEntryId`. If there is no such entry, it begins at the compaction.
 - A compaction by OpenAI replaces the kept entries too. Then the part begins behind the entry in `providerReplayThroughEntryId`.
 
-An `aside` is not in the history until the next call. Until then, `queued` holds its soul text, and `changeMessage` compares with `queued` and not with the history. `endTurn` removes `queued` first, because by then the message is in the history, or OMP has dropped it. Only with live steering can OMP still hold it, which is a [known limit](../adr/0003-one-soul-per-session-with-a-pinned-prompt-block.md#known-limits).
+An `aside` is not in the history until the next call. Until then, `queued` holds its soul text, and `changeMessage` compares with `queued` and not with the history. `endTurn` removes `queued` first, because by then the message is in the history. There are two exceptions:
 
-`endRun` removes `queued` too. A stopped run has no next turn, and a rewind can take the message out of the history before the next prompt. If OMP still holds the message when the run ends, it adds it to the history before the next prompt.
+- When something stops the run right after a tool, OMP ends one more turn without an answer, and it can still hold the message then. It adds the message to the history before the next new prompt, so nothing goes out twice. But when it delivers a waiting message of the user first, the message of the plugin comes twice.
+- With live steering, OMP can hold the message even longer.
+
+Both are [known limits](../adr/0003-one-soul-per-session-with-a-pinned-prompt-block.md#known-limits).
 
 After a compaction, `compact` asks two questions: had the model read the soul before the compaction, and does it still read it now? Only a soul that got lost in between goes out again. For the first question, it looks at the history up to the compaction entry.
 
@@ -51,9 +55,11 @@ OMP can also cut a long text out of an old message. A notice that was cut counts
 
 The details of a notice hold the exact soul text, and the comparison uses them and not the content of the message. They are saved data, so a schema checks them first.
 
-## The block can be missing
+## The block can be missing, or an old one
 
 `ctx.getSystemPrompt()` returns the system prompt that OMP has now. `endTurn` looks for the text of the head block in it. The block is missing when OMP has started the run itself, without `before_agent_start`, and has built its system prompt anew before that. `endTurn` then sets the head to none. So `isLastRead` no longer counts it as read, and `startPrompt` does not bring it back.
+
+After `/clear` or `/new`, the next prompt pins the current soul. But OMP can start a run itself before that prompt, and its system prompt can still have the old block. OMP keeps it when it has delivered a waiting message of the user itself, until the next new prompt. So a new conversation begins with the old head, and this head is free. The next prompt replaces it, but a turn that still finds it in the system prompt pins it.
 
 The check uses `includes`, because an extension that loads later can join all blocks into one text.
 
