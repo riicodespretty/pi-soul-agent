@@ -1,9 +1,9 @@
 import { Context, Effect, Layer, Option, Schema as S } from "effect";
 import { FileSystem } from "effect/FileSystem";
 import type { Path } from "effect/Path";
-import { SoulManifestDataSchema, type SoulManifest, type WritableSoulManifestProps } from "./types";
+import type { SoulManifest, WritableSoulManifestProps } from "./types";
 import { SoulLoadError } from "./errors";
-import { expandHome, parseManifest, readJsonFile, readTextFile } from "./services/soul-fs";
+import { expandHome, parseManifest, readJsonFile, readSoulFile } from "./services/soul-fs";
 import { logWarning } from "./logger";
 
 const SOUL_SEARCH_PATHS = [
@@ -19,7 +19,7 @@ const SOUL_SEARCH_PATHS = [
 
 const CLAWSOULS_BACKUP_FOLDER = "_backup";
 
-const ManifestNameSchema = S.Struct({ name: SoulManifestDataSchema.fields.name });
+const ManifestNameSchema = S.Struct({ name: S.String });
 
 export interface LoadedSoul {
   /** The folder name of the soul in its search folder: `<name>` or `<owner>/<name>`. */
@@ -81,40 +81,44 @@ export class SoulSpecLoader extends Context.Service<SoulSpecLoader>()("app/SoulS
       key: string,
       path: string,
       level: number,
-    ): Effect.Effect<LoadedSoul, SoulLoadError> =>
+    ): Effect.Effect<LoadedSoul, SoulLoadError, Path> =>
       Effect.gen(function* () {
         const manifestPath = `${path}/soul.json`;
         const raw = yield* readJsonFile(fs, manifestPath);
         const manifest = yield* parseManifest(raw, manifestPath);
 
-        // Helper: read an optional content file and set the manifest field
-        const readAndSet = (
+        const readAndSet = (field: keyof WritableSoulManifestProps, file: string) =>
+          readSoulFile(fs, path, file).pipe(
+            Effect.map((content) => {
+              manifest[field] = content;
+            }),
+          );
+
+        const readNamedOrStandard = (
           field: keyof WritableSoulManifestProps,
-          filename: string | undefined,
           minLevel: number,
-        ) =>
-          filename && level >= minLevel
-            ? readTextFile(fs, `${path}/${filename}`).pipe(
-                Effect.map((content) => {
-                  manifest[field] = content;
-                }),
-              )
-            : Effect.void;
+          namedFile: string | undefined,
+          standardFile?: string,
+        ) => {
+          if (level < minLevel) return Effect.void;
+          if (namedFile) return readAndSet(field, namedFile);
+          if (!standardFile) return Effect.void;
+          return readAndSet(field, standardFile).pipe(
+            Effect.when(fs.exists(`${path}/${standardFile}`)),
+            Effect.catch(({ message }) => logWarning("loader", message)),
+          );
+        };
 
-        // Level 1 content
-        yield* readAndSet("avatarPath", manifest.files.avatar, 1);
-
-        // Level 2 content
-        yield* readAndSet("soulContent", manifest.files.soul, 2);
-        yield* readAndSet("identityContent", manifest.files.identity, 2);
-
-        // Level 3 content
-        yield* readAndSet("agentsContent", manifest.files.agents, 3);
-        yield* readAndSet("styleContent", manifest.files.style, 3);
-        yield* readAndSet("heartbeatContent", manifest.files.heartbeat, 3);
-        yield* readAndSet("userTemplateContent", manifest.files.userTemplate, 3);
-        yield* readAndSet("examplesGoodContent", manifest.examples?.good, 3);
-        yield* readAndSet("examplesBadContent", manifest.examples?.bad, 3);
+        const { files, examples } = manifest;
+        yield* readNamedOrStandard("soulContent", 2, files.soul);
+        yield* readNamedOrStandard("identityContent", 2, files.identity, "IDENTITY.md");
+        yield* readNamedOrStandard("rulesContent", 2, files.rules, "RULES.md");
+        yield* readNamedOrStandard("agentsContent", 3, files.agents, "AGENTS.md");
+        yield* readNamedOrStandard("styleContent", 3, files.style, "STYLE.md");
+        yield* readNamedOrStandard("heartbeatContent", 3, files.heartbeat, "HEARTBEAT.md");
+        yield* readNamedOrStandard("userTemplateContent", 3, files.userTemplate);
+        yield* readNamedOrStandard("examplesGoodContent", 3, examples?.good);
+        yield* readNamedOrStandard("examplesBadContent", 3, examples?.bad);
 
         return { key, path, manifest };
       }).pipe(Effect.mapError(({ message, cause }) => new SoulLoadError({ message, cause })));
@@ -147,7 +151,7 @@ export class SoulSpecLoader extends Context.Service<SoulSpecLoader>()("app/SoulS
      * Load a soul by its key, or else by the name in its manifest.
      *
      * Level 1: metadata only (soul.json)
-     * Level 2: include soulContent + identityContent
+     * Level 2: include soulContent + identityContent + rulesContent
      * Level 3: include all content (agents, style, heartbeat, userTemplate, examples)
      */
     const load = (name: string, level: number): Effect.Effect<LoadedSoul, SoulLoadError, Path> =>

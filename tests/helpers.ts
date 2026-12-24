@@ -10,6 +10,7 @@ vi.stubEnv("HOME", "/nonexistent");
 
 export const DEFAULT_SOURCE: SoulManifestData = {
   specVersion: "0.5",
+  type: "persona",
   name: "senior-devops-engineer",
   displayName: "Senior DevOps Engineer",
   version: "1.0.0",
@@ -51,10 +52,14 @@ export const DEFAULT_SOURCE: SoulManifestData = {
   deprecated: false,
   repository: "https://github.com/clawsouls/souls",
   environment: "virtual",
-  interactionMode: "text",
+  interactionMode: ["text"],
   sensors: {},
   actuators: {},
 };
+
+/** A manifest that holds only `value`, at a place such as `files.soul`. */
+export const manifestWith = (place: string, value: unknown) =>
+  place.split(".").reduceRight((inner, key) => ({ [key]: inner }), value);
 
 /**
  * Maps the home folder and the working folder to new temporary folders until the test ends.
