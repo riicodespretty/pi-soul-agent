@@ -328,7 +328,7 @@ export function registerSoulCommand(
 
 /**
  * Register the `/soul-info` command.
- * Shows active soul details and optionally the full system prompt.
+ * Shows active soul details with the avatar and the safety laws, and optionally the full system prompt.
  */
 export function registerSoulInfoCommand(
   pi: ExtensionAPI,
@@ -353,11 +353,18 @@ export function registerSoulInfoCommand(
             }
 
             const { namePart, summary } = soulLineParts(soul);
+            const { avatar, avatarAlt } = soul.manifest.files;
+            const laws = (soul.manifest.safety?.laws ?? []).map(
+              ({ priority, rule, enforcement, scope }) =>
+                `- Priority ${priority} (${enforcement}, scope: ${scope}): ${rule.trim().replace(/\s+/g, " ")}`,
+            );
 
             let msg = `Active soul: ${namePart}`;
             if (summary) msg += `\n  ${summary}`;
             msg += `\nPath: ${soul.path}`;
             msg += `\nLevel: ${soul.level}`;
+            if (avatar) msg += `\nAvatar: ${avatar} (${avatarAlt})`;
+            if (laws.length > 0) msg += `\nSafety laws:\n${laws.join("\n")}`;
             if (showFull) msg += `\n\n${soul.prompt}`;
 
             notifyUI(ctx, msg, "info");

@@ -392,6 +392,42 @@ describe("/soul-info", () => {
     ]);
   });
 
+  it("lists the avatar and the laws by priority, and keeps the prompt of --full last", async () => {
+    const { at, host } = startSession({
+      "~/.pi/agent/souls/guard/soul.json": JSON.stringify({
+        displayName: "Guard",
+        description: "Watches",
+        files: { avatar: "https://example.com/guard.png", avatarAlt: "A guard dog" },
+        safety: {
+          laws: [
+            { priority: 2, rule: "Log every\n  change", enforcement: "soft", scope: "operator" },
+            { priority: 1, rule: "Never delete data" },
+          ],
+        },
+      }),
+      "~/.pi/agent/souls/guard/SOUL.md": "Watch.",
+      [ACTIVE_SOUL]: '{ "soul": "guard", "level": 2, "updatedAt": 1 }',
+    });
+
+    await host.run("soul-info");
+    await host.run("soul-info", "--full");
+
+    const info = [
+      "Active soul: guard — Guard",
+      "  Watches",
+      `Path: ${at("~/.pi/agent/souls/guard")}`,
+      "Level: 2",
+      "Avatar: https://example.com/guard.png (A guard dog)",
+      "Safety laws:",
+      "- Priority 1 (hard, scope: all): Never delete data",
+      "- Priority 2 (soft, scope: operator): Log every change",
+    ].join("\n");
+    expect(host.notices).toEqual([
+      { message: info, level: "info" },
+      { message: `${info}\n\n\n\n── Personality\n\nWatch.`, level: "info" },
+    ]);
+  });
+
   it("shows the soul of the session and not a soul that another process has saved", async () => {
     const { at, host } = startSession(twoSouls);
     await host.run("soul-info");
