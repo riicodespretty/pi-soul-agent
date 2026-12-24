@@ -12,12 +12,15 @@ export function describeCause(cause: Cause.Cause<unknown>): string {
     .join("\n");
 }
 
+/** Removes the control characters that can command a terminal. Line breaks and tabs stay. */
+export const printableText = (text: string) => text.replace(/(?![\n\t])\p{Cc}/gu, "");
+
 export function notifyUI(
   ctx: ExtensionContext,
   message: string,
   level?: Parameters<ExtensionContext["ui"]["notify"]>[1],
 ): void {
   if (ctx.hasUI) {
-    ctx.ui.notify(message, level ?? "info");
+    ctx.ui.notify(printableText(message), level ?? "info");
   }
 }

@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, it, expect } from "@effect/vitest";
@@ -116,11 +117,12 @@ describe("SoulSpecLoader.list", () => {
     expect(warnings).toEqual([]);
   });
 
-  it("finds <owner>/<name>, and skips backups, hidden folders, files and folders without a manifest", async () => {
+  it("finds <owner>/<name>, and skips backups, hidden folders, names with control characters, files and folders without a manifest", async () => {
     const { list, warnings } = openLoader({
       "~/.openclaw/souls/_backup/soul.json": "{}",
       "~/.openclaw/souls/_backup/2026-12-24T08-00-00/soul.json": "{}",
       "~/.openclaw/souls/.trash/soul.json": "{}",
+      "~/.openclaw/souls/bell\u0007/soul.json": "{}",
       "~/.openclaw/souls/README.md": "",
       "~/.openclaw/souls/empty/SOUL.md": "",
       "~/.openclaw/souls/riico/README.md": "",
@@ -204,6 +206,19 @@ describe("SoulSpecLoader.list", () => {
 
     expect(keysOf(await list())).toEqual(["zen", "last"]);
     expect(warnings).toHaveLength(11);
+  });
+
+  it("does not wait for a manifest that is a pipe", async () => {
+    const { at, list, warnings } = openLoader({
+      "~/.pi/agent/souls/piped/SOUL.md": "",
+      "~/.pi/agent/souls/zen/soul.json": "{}",
+    });
+    execFileSync("mkfifo", [at("~/.pi/agent/souls/piped/soul.json")]);
+
+    expect(keysOf(await list())).toEqual(["zen"]);
+    expect(warnings).toEqual([
+      [`[loader] Failed to read ${at("~/.pi/agent/souls/piped")}/soul.json: BadResource`, {}],
+    ]);
   });
 
   it("has the same order on every file system", async () => {
@@ -654,6 +669,16 @@ describe("the files of a soul", () => {
 
     expect((await loadError("zen", 2)).message).toBe(
       `Failed to read ${at(ZEN)}/SOUL.md: a link leads out of the soul folder`,
+    );
+  });
+
+  it("are not read from a pipe", async () => {
+    const { at, load, loadError } = openLoader({ [`${ZEN}/soul.json`]: "{}" });
+    execFileSync("mkfifo", [at(`${ZEN}/SOUL.md`)]);
+
+    expect((await load("zen", 1)).key).toBe("zen");
+    expect((await loadError("zen", 2)).message).toBe(
+      `Failed to read ${at(ZEN)}/SOUL.md: BadResource`,
     );
   });
 

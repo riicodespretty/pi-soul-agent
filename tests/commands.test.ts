@@ -729,6 +729,21 @@ describe.each([
   });
 });
 
+it("the text of a manifest is shown without control characters, which can command a terminal", async () => {
+  const { host } = startSession({
+    "~/.pi/agent/souls/zen/soul.json": JSON.stringify({
+      displayName: "\u001b[2JZen",
+      description: "Breathes\u001b]52;c;Y29weQ==\u0007\u009b2J\r\n\tslowly",
+    }),
+  });
+
+  await host.run("soul-list");
+
+  const description = "Breathes]52;c;Y29weQ==2J\n\tslowly";
+  expect(host.notices).toEqual([{ message: `zen — [2JZen\n  ${description}`, level: "info" }]);
+  expect(host.complete("soul", "")).toEqual([{ value: "zen", label: "[2JZen", description }]);
+});
+
 describe("error notices", () => {
   it("show the error and the extension's own stack frames, without nested causes", async () => {
     const { host } = startSession({ "~/.pi/agent/souls/hollow/soul.json": "{}" });

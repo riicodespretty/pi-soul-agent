@@ -16,7 +16,8 @@ const SOUL_SEARCH_PATHS = [
   "./souls",
 ] as const;
 
-const CLAWSOULS_BACKUP_FOLDER = "_backup";
+/** Hidden entries, the backups of ClawSouls, and names that can command a terminal. */
+const SKIPPED_NAME = /^\.|^_backup$|\p{Cc}/u;
 
 const ManifestNameSchema = S.Struct({ name: S.String });
 
@@ -38,9 +39,7 @@ export class SoulSpecLoader extends Context.Service<SoulSpecLoader>()("app/SoulS
           Effect.as(Effect.logWarning(`[loader] Failed to read ${folder}: ${reason._tag}`), []),
         ),
         // NOTE: Bun does not sort the names, and the first match wins.
-        Effect.map((names) =>
-          names.filter((name) => !name.startsWith(".") && name !== CLAWSOULS_BACKUP_FOLDER).sort(),
-        ),
+        Effect.map((names) => names.filter((name) => !SKIPPED_NAME.test(name)).sort()),
       );
 
     // NOTE: an entry that cannot be read keeps its key, so that no later soul takes its place.

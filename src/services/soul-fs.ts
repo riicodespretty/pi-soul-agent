@@ -1,7 +1,7 @@
 import { Effect, Option, Predicate, Schema as S } from "effect";
 import type { FileSystem } from "effect/FileSystem";
 import { Path } from "effect/Path";
-import type { PlatformError } from "effect/PlatformError";
+import { type PlatformError, systemError } from "effect/PlatformError";
 import os from "node:os";
 import { SoulManifestDataSchema, type SoulManifest } from "../types";
 import { FileSystemError, ManifestParseError } from "../errors";
@@ -61,6 +61,22 @@ export function parseManifest(
 const readError = (path: string) => (cause: PlatformError) =>
   new FileSystemError({ message: `Failed to read ${path}: ${cause.reason._tag}`, path, cause });
 
+/** Read a regular file. A read of anything else, such as a pipe or a device, can wait forever. */
+const readRegularFile = (fs: FileSystem, path: string) =>
+  Effect.flatMap(fs.stat(path), ({ type }) =>
+    type === "File"
+      ? fs.readFileString(path)
+      : Effect.fail(
+          systemError({
+            _tag: "BadResource",
+            module: "FileSystem",
+            method: "readFileString",
+            description: "not a regular file",
+            pathOrDescriptor: path,
+          }),
+        ),
+  );
+
 /**
  * Read and parse a JSON file, returning the parsed value as `unknown`.
  * Callers validate the shape via Schema before use.
@@ -69,7 +85,7 @@ export function readJsonFile(
   fs: FileSystem,
   soulPath: string,
 ): Effect.Effect<unknown, FileSystemError | ManifestParseError> {
-  return fs.readFileString(soulPath).pipe(
+  return readRegularFile(fs, soulPath).pipe(
     Effect.mapError(readError(soulPath)),
     Effect.flatMap((content) =>
       Effect.try({
@@ -105,6 +121,6 @@ export function readSoulFile(
         path,
       });
     }
-    return yield* fs.readFileString(realPath);
+    return yield* readRegularFile(fs, realPath);
   }).pipe(Effect.catchTag("PlatformError", (cause) => Effect.fail(readError(path)(cause))));
 }

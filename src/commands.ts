@@ -9,7 +9,7 @@ import type { SoulSession } from "./session-soul";
 import type { HeartbeatMode, ParsedSoulCommand } from "./types";
 import { SoulSpecLoader, type LoadedSoul } from "./loader";
 import { heartbeatMessage } from "./heartbeat-notice";
-import { describeCause, notifyUI } from "./helpers/notify-ui";
+import { describeCause, notifyUI, printableText } from "./helpers/notify-ui";
 import { lawLines } from "./system-prompt";
 
 export function parseSoulCommandArgs(args: string): ParsedSoulCommand {
@@ -205,8 +205,8 @@ export function registerSoulCommand(
         .filter((s) => s.key.startsWith(prefix))
         .map((s) => ({
           value: s.key,
-          label: s.manifest.displayName,
-          description: soulLineParts(s).summary,
+          label: printableText(s.manifest.displayName),
+          description: printableText(soulLineParts(s).summary),
         }));
     },
     handler: async (args: string, ctx: ExtensionCommandContext) => {
