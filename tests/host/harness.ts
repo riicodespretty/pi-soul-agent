@@ -441,6 +441,46 @@ const scenarios = {
     assert.deepEqual(marks(host.calls[2]), ["user", ">B"]);
   },
 
+  "a rewind to the tool step before the soul message sends it again": async (open) => {
+    const host = await open({ soul: "a" });
+    await host.prompt("one");
+    const changed = await commandsDuringTool(host, "/soul soul-b");
+    const toolStep = host.session.sessionManager
+      .getBranch()
+      .find((entry) => entry.type === "message" && entry.message.role === "toolResult");
+    assert.ok(toolStep);
+    await host.session.navigateTree(toolStep.id);
+    const rewound = await host.prompt("three");
+    assert.deepEqual(
+      { changed, rewound },
+      { changed: ["A", "A>B", "A>B", "A>B"], rewound: ["A>B"] },
+    );
+  },
+
+  "a run that OMP starts itself after a compaction gets the soul after its first tool": async (
+    open,
+  ) => {
+    const host = await open({ soul: "a" });
+    const wake = () =>
+      host.during(() =>
+        host.session.sendCustomMessage(
+          { customType: "job", content: "The job is done.", display: false, attribution: "agent" },
+          { triggerTurn: true },
+        ),
+      );
+    await host.prompt("one");
+    await host.prompt("two");
+    const woken = await wake();
+    await host.session.compact();
+    host.plan(READ, READ);
+    const compacted = await wake();
+    const next = await host.prompt("three");
+    assert.deepEqual(
+      { woken, compacted, next },
+      { woken: ["A"], compacted: ["|-", "->A", "->A"], next: ["->A"] },
+    );
+  },
+
   "/soul --clear adds one message, and a compaction between runs empties the head": async (
     open,
   ) => {
@@ -712,6 +752,35 @@ const scenarios = {
     assert.deepEqual({ run }, { run: ["A", "A>B", "A>B"] });
   },
 
+  "/soul and a message of the user during each tool of a long run send each soul once": async (
+    open,
+  ) => {
+    const host = await open({ soul: "a" });
+    await host.prompt("one");
+    const gates = LONG_RUN.map(() => gatedTool());
+    host.plan(...LONG_RUN.map((step, index) => ({ ...step, ...gates[index].step })));
+    const run = await host.during(async () => {
+      let toolStart = host.nextTool();
+      const running = host.session.prompt("two");
+      for (const [index, gate] of gates.entries()) {
+        await toolStart;
+        toolStart = host.nextTool();
+        await host.session.prompt(index % 2 ? "/soul soul-a" : "/soul soul-b");
+        await host.session.prompt(`also ${index}`, { streamingBehavior: "steer" });
+        gate.open();
+      }
+      await running;
+    });
+    assert.deepEqual(
+      run.filter((call) => /(>[AB])\1/.test(call)),
+      [],
+    );
+    assert.ok(run.some((call) => call.startsWith("|")));
+    const lastSouls = run.map((call) => call.at(-1));
+    const changes = lastSouls.filter((soul, index) => soul !== lastSouls[index - 1]);
+    assert.equal(changes.join(""), `A${"BA".repeat(LONG_RUN.length / 2)}`);
+  },
+
   "/soul b drops the due beat of soul a, and the first beat of soul b is due 6 turns later": async (
     open,
   ) => {
@@ -907,7 +976,7 @@ async function run(scenario: Scenario): Promise<string | undefined> {
   }
 }
 
-const SECONDS_PER_SCENARIO = 30;
+const SECONDS_PER_SCENARIO = 120;
 const TIMEOUT = `It did not end in ${SECONDS_PER_SCENARIO} seconds.`;
 
 const scenarioByName = new Map<string, Scenario>(Object.entries(scenarios));

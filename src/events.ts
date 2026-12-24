@@ -77,30 +77,29 @@ export function registerBeforeAgentStartHandler(
 }
 
 /**
- * Register the `turn_end` event handler.
- * Counts the turn, and sends a changed soul or a heartbeat before the next call of the run.
+ * Register the handlers for the end of a turn and of a run.
+ * The first one counts the turn, and sends a changed soul or a heartbeat before the next call.
  */
-export function registerTurnEndHandler(
+export function registerTurnHandlers(
   pi: ExtensionAPI,
   runtime: AppRuntime,
   session: SoulSession,
 ): void {
   pi.on("turn_end", ({ message, toolResults }, ctx) => {
-    const stopReason = message.role === "assistant" ? message.stopReason : undefined;
-    const isAnswer = stopReason !== "error";
-    // NOTE: a cut or failed answer has results for its tool calls too, but OMP has run none of them.
-    const hasRunTools = stopReason === "toolUse" || stopReason === "stop";
-    // NOTE: OMP does not say here that a run was stopped, but a tool that it cuts off has failed.
-    const mayHaveStopped = toolResults.some(
-      ({ toolName, isError }) => isError || toolName === "yield",
-    );
-    const runGoesOn = hasRunTools && toolResults.length > 0 && !mayHaveStopped;
+    const isAnswer = message.role !== "assistant" || message.stopReason !== "error";
+    const runGoesOn =
+      isAnswer &&
+      toolResults.length > 0 &&
+      toolResults.every(({ toolName, isError }) => !isError && toolName !== "yield");
+    const turn = { isAnswer, runGoesOn, systemPrompt: ctx.getSystemPrompt() };
 
     return runtime.runPromise(
       // NOTE: OMP does not wait for this handler, and a late message starts one more model call.
-      Effect.map(session.endTurn({ isAnswer, runGoesOn }, ctx.sessionManager), (next) => {
+      Effect.map(session.endTurn(turn, ctx.sessionManager), (next) => {
         if (next) pi.sendMessage(next, { deliverAs: "aside" });
       }),
     );
   });
+
+  pi.on("agent_end", () => session.endRun());
 }

@@ -30,6 +30,8 @@ export interface Turn {
   readonly isAnswer: boolean;
   /** Whether the same run surely has another turn after this one. */
   readonly runGoesOn: boolean;
+  /** The blocks of the system prompt that the model has now. */
+  readonly systemPrompt: readonly string[];
 }
 
 /** The soul of one OMP session, and what the model knows about it. */
@@ -46,6 +48,8 @@ export interface SoulSession {
   startPrompt(history: SessionHistory): SoulEffect<{ head?: string; message?: HiddenMessage }>;
   /** Counts the turn. Returns the message for the next call of the run. */
   endTurn(turn: Turn, history: SessionHistory): Effect.Effect<HiddenMessage | undefined>;
+  /** Marks the end of a run. From here on, the history has every message that the model reads. */
+  endRun(): void;
   /** Restarts the heartbeats. Returns the message for the call that OMP is about to repeat. */
   compact(history: SessionHistory): Effect.Effect<HiddenMessage | undefined>;
   /** Begins a new conversation with the same soul. */
@@ -55,7 +59,7 @@ export interface SoulSession {
 }
 
 interface Conversation {
-  /** The soul text in the system prompt. Unset until the first prompt pins it. */
+  /** The soul text in the system prompt. Unset until the first prompt pins it or a turn ends. */
   head?: {
     readonly prompt?: string;
     /** After a compaction. The next prompt then takes the current soul, unless a turn ends first. */
@@ -67,8 +71,8 @@ interface Conversation {
   beat: "none" | "due" | "offered";
   /** Whether the model has not answered the last prompt yet. */
   awaitsAnswer: boolean;
-  /** The soul text that OMP has queued. It counts while `newestEntry` is the end of the history. */
-  queued?: { readonly prompt?: string; readonly newestEntry?: string };
+  /** The soul text of the message that OMP holds for the next call of the run. */
+  queued?: { readonly prompt?: string };
 }
 
 // NOTE: the next turn is the activation turn, which counts 0.
@@ -149,11 +153,9 @@ function changeMessage(
   soul: SessionSoul | undefined,
   history: SessionHistory,
 ): HiddenMessage | undefined {
-  const branch = history.getBranch();
-  const isKnown =
-    queued && queued.newestEntry === branch.at(-1)?.id
-      ? queued.prompt === soul?.prompt
-      : isLastRead(soul?.prompt, head, branch);
+  const isKnown = queued
+    ? queued.prompt === soul?.prompt
+    : isLastRead(soul?.prompt, head, history.getBranch());
   if (isKnown) return undefined;
   return soul ? soulMessage(soul) : NO_SOUL_MESSAGE;
 }
@@ -270,11 +272,14 @@ export function makeSoulSession(): SoulSession {
       });
     },
 
-    endTurn: ({ isAnswer, runGoesOn }, history) =>
+    endTurn: ({ isAnswer, runGoesOn, systemPrompt }, history) =>
       Effect.suspend(() => {
         const target = conversation;
         const turns = ++target.turns;
-        if (target.head) target.head.isFree = false;
+        target.queued = undefined;
+        const head = target.head?.prompt;
+        const hasHead = head && systemPrompt.some((block) => block.includes(head));
+        target.head = { prompt: hasHead ? head : undefined, isFree: false };
         if (isAnswer) target.awaitsAnswer = false;
         if (target.beat === "offered") target.beat = "none";
         return withKnownSoul((soul) => {
@@ -282,10 +287,14 @@ export function makeSoulSession(): SoulSession {
           if (!runGoesOn) return undefined;
           const change = changeMessage(target, soul, history);
           if (!change) return takeBeat(target, soul, "none");
-          target.queued = { prompt: soul?.prompt, newestEntry: history.getBranch().at(-1)?.id };
+          target.queued = { prompt: soul?.prompt };
           return change;
         });
       }),
+
+    endRun() {
+      conversation.queued = undefined;
+    },
 
     compact: (history) =>
       Effect.suspend(() => {

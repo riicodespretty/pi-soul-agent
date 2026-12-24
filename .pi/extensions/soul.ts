@@ -11,7 +11,7 @@ import {
 import {
   registerBeforeAgentStartHandler,
   registerSessionHandlers,
-  registerTurnEndHandler,
+  registerTurnHandlers,
 } from "../../src/events";
 import { makeSoulSession } from "../../src/session-soul";
 
@@ -34,5 +34,5 @@ export default function piSoulAgent(pi: ExtensionAPI) {
   // Register event handlers
   registerSessionHandlers(pi, runtime, session, knownSouls);
   registerBeforeAgentStartHandler(pi, runtime, session);
-  registerTurnEndHandler(pi, runtime, session);
+  registerTurnHandlers(pi, runtime, session);
 }

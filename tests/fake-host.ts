@@ -39,6 +39,8 @@ export function createFakeHost() {
   const notices: { message: string; level: string }[] = [];
   const sent: { message: HiddenMessage; options: SendOptions }[] = [];
   const branch = createBranch();
+  /** The system prompt that the model has. OMP keeps it when a run ends. */
+  let currentPrompt: readonly string[] = [];
   const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
 
   const api: unknown = {
@@ -62,6 +64,7 @@ export function createFakeHost() {
       },
     },
     sessionManager: { getBranch: branch.getBranch },
+    getSystemPrompt: () => currentPrompt,
   };
   const commandContext = context as Parameters<CommandOptions["handler"]>[1];
   const pi = api as ExtensionAPI;
@@ -90,6 +93,7 @@ export function createFakeHost() {
       const [answer] = await emit("before_agent_start", event);
       const result = answer as { systemPrompt?: string[]; message?: HiddenMessage } | undefined;
       if (result?.message) branch.addMessage(result.message);
+      currentPrompt = result?.systemPrompt ?? systemPrompt;
       return result;
     },
     async run(command: string, args = "") {

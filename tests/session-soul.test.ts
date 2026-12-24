@@ -42,6 +42,8 @@ class TestSession {
   readonly branch = createBranch();
   readonly #session = makeSoulSession();
   readonly #runtime: AppRuntime;
+  /** The system prompt that the model has. OMP keeps it when a run ends. */
+  #systemPrompt: string[] = [];
 
   constructor(runtime: AppRuntime = createTestRuntime().runtime) {
     this.#runtime = runtime;
@@ -65,7 +67,13 @@ class TestSession {
       this.#session.startPrompt(this.branch),
     );
     if (message && !isDropped) this.branch.addMessage(message);
+    if (!isDropped) this.#systemPrompt = head ? ["OMP", head] : ["OMP"];
     return { head: /Persona (\w+)/.exec(head ?? "")?.[1], message: nameOf(message) };
+  }
+
+  /** OMP builds its own blocks again, as it does after a compaction or a rewind between runs. */
+  loseHead() {
+    this.#systemPrompt = ["OMP"];
   }
 
   /** A turn that calls a tool, so the run goes on. */
@@ -75,8 +83,12 @@ class TestSession {
 
   /** The same, up to the moment when OMP has queued the message and not yet stored it. */
   async queueingTurn() {
-    const turn = { isAnswer: true, runGoesOn: true };
+    const turn = { isAnswer: true, runGoesOn: true, systemPrompt: this.#systemPrompt };
     return nameOf(await this.#runtime.runPromise(this.#session.endTurn(turn, this.branch)));
+  }
+
+  endRun() {
+    this.#session.endRun();
   }
 
   lastTurn() {
@@ -117,8 +129,9 @@ class TestSession {
     return turns;
   }
 
-  #endTurn(turn: Turn) {
-    return this.#read(this.#session.endTurn(turn, this.branch));
+  #endTurn(turn: Omit<Turn, "systemPrompt">) {
+    const systemPrompt = this.#systemPrompt;
+    return this.#read(this.#session.endTurn({ ...turn, systemPrompt }, this.branch));
   }
 
   async #read(sending: Effect.Effect<HiddenMessage | undefined>) {
@@ -325,6 +338,32 @@ describe("the head of a conversation", () => {
     expect(await session.prompt()).toEqual({ head: "b" });
   });
 
+  it("stays empty after a run without it, and the soul comes as a message", async () => {
+    const { session } = await startWithA();
+    await session.lastTurn();
+    await session.compact();
+    session.loseHead();
+
+    expect(await session.toolTurn()).toBe("soul a");
+    expect(await session.toolTurn()).toBeUndefined();
+    await session.lastTurn();
+
+    expect(await session.prompt()).toEqual({});
+    await session.compact();
+    expect(await session.prompt()).toEqual({ head: "a" });
+  });
+
+  it("stays empty after a single call without it, and the next prompt brings the soul", async () => {
+    const { session } = await startWithA();
+    await session.lastTurn();
+    session.loseHead();
+
+    expect(await session.lastTurn()).toBeUndefined();
+
+    expect(await session.prompt()).toEqual({ message: "soul a" });
+    expect(await session.prompt()).toEqual({});
+  });
+
   it("stays as it is after a compaction in the middle of a run", async () => {
     const { session } = await startWithA();
     await session.activate("b");
@@ -392,12 +431,22 @@ describe("a changed soul", () => {
     expect(await session.prompt()).toEqual({ head: "a", message: "soul a" });
   });
 
-  it("goes with the next prompt when the history has moved on without the queued message", async () => {
+  it("does not go twice when the history gets another entry while OMP has it in the queue", async () => {
     const { session } = await startWithA();
     await session.activate("b");
     expect(await session.queueingTurn()).toBe("soul b");
 
     session.branch.add({ type: "custom", customType: "other" });
+
+    expect(await session.prompt()).toEqual({ head: "a" });
+  });
+
+  it("goes with the next prompt when the run has ended before OMP took it", async () => {
+    const { session } = await startWithA();
+    await session.activate("b");
+    expect(await session.queueingTurn()).toBe("soul b");
+
+    session.endRun();
 
     expect(await session.prompt()).toEqual({ head: "a", message: "soul b" });
   });
@@ -447,6 +496,20 @@ describe("a changed soul", () => {
     expect(await session.prompt({ isDropped: true })).toEqual({ head: "a", message: "soul a" });
     expect(await session.prompt()).toEqual({ head: "a", message: "soul a" });
     expect(await session.prompt()).toEqual({ head: "a", message: "Beat a" });
+  });
+
+  it("is sent again after a rewind to the tool step that it came with", async () => {
+    const { session } = await startWithA();
+    session.branch.add({ type: "custom", customType: "tool step" });
+    const { length } = session.branch.entries;
+    await session.activate("b");
+    expect(await session.toolTurn()).toBe("soul b");
+    await session.lastTurn();
+
+    session.branch.entries.length = length;
+
+    expect(await session.prompt()).toEqual({ head: "a", message: "soul b" });
+    expect(await session.prompt()).toEqual({ head: "a" });
   });
 
   it("is sent again when a resumed session has read another soul", async () => {

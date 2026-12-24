@@ -8,12 +8,14 @@ import { beforeAll, describe, expect, it } from "vitest";
 import type { ScenarioName } from "./host/harness";
 
 const ROOT = path.join(import.meta.dirname, "..");
-const PROCESS_SECONDS = 90;
+const PROCESS_SECONDS = 300;
 
 /** The process that runs each scenario. All processes run at once, and take about the same time. */
 const PROCESS_OF: Record<ScenarioName, number> = {
   "the soul is one more block after OMP's own blocks, and /soul adds one message": 1,
   "a rewind to before the soul message sends it again": 1,
+  "a rewind to the tool step before the soul message sends it again": 1,
+  "a run that OMP starts itself after a compaction gets the soul after its first tool": 1,
   "/soul --clear adds one message, and a compaction between runs empties the head": 1,
   "a resumed session sends the saved soul when the history ends with another one": 1,
   "/soul a after a message of soul b sends soul a, although it is in the head": 1,
@@ -53,6 +55,7 @@ const PROCESS_OF: Record<ScenarioName, number> = {
   "a beat on the turn of a failed tool comes after the next tool": 4,
   "beats keep their count through a run, and restart it at each compaction in it": 4,
 
+  "/soul and a message of the user during each tool of a long run send each soul once": 5,
   "an answer that breaks off in a tool call on a beat turn starts no call": 5,
   "/soul-heartbeat between runs starts no call, and comes with the next prompt": 5,
   "a beat adds no call to a run with compaction off": 5,
@@ -109,7 +112,7 @@ describe("in a real OMP session", () => {
       });
       await Promise.all(runs);
     },
-    (PROCESS_SECONDS + 10) * 1000,
+    (PROCESS_SECONDS + 60) * 1000,
   );
 
   it.each(Object.keys(PROCESS_OF))("%s", (name) => {

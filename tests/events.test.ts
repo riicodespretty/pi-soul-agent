@@ -342,6 +342,18 @@ describe("turn_end", () => {
     expect(host.sent).toEqual([{ message: coderMessage, options: { deliverAs: "aside" } }]);
   });
 
+  it("sends a changed soul again when the run ended before OMP took the message", async () => {
+    const { host } = startHost({ ...zenIsSaved, ...coder });
+    await host.prompt();
+    await host.run("soul", "coder");
+    await host.emit("turn_end", toolTurn);
+    expect(host.branch.entries.pop()).toMatchObject(coderMessage);
+
+    await host.emit("agent_end");
+
+    expect(await host.prompt()).toMatchObject({ message: coderMessage });
+  });
+
   it.each<{ end: string; toolResults: typeof toolTurn.toolResults; stopReason?: string }>([
     { end: "without a tool call", toolResults: [] },
     { end: "with a successful yield", toolResults: [{ toolName: "yield", isError: false }] },
@@ -351,6 +363,11 @@ describe("turn_end", () => {
         { toolName: "read", isError: false },
         { toolName: "yield", isError: false },
       ],
+    },
+    {
+      end: `as "error" after tools that Cursor ran itself`,
+      toolResults: [{ toolName: "read", isError: false }],
+      stopReason: "error",
     },
     ...["error", "aborted", "length"].map((stopReason) => ({
       end: `as "${stopReason}" in a tool call`,
