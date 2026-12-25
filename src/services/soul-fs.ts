@@ -7,7 +7,7 @@ import { systemError } from "effect/PlatformError";
 import type { PlatformError } from "effect/PlatformError";
 
 import { FileSystemError, ManifestParseError } from "../errors";
-import { SoulManifestDataSchema } from "../types";
+import { hasText, SoulManifestDataSchema } from "../types";
 import type { SoulManifest } from "../types";
 
 /** The home folder that `env` names, or else the one that the system reports. */
@@ -54,10 +54,7 @@ export const parseManifest = (raw: S.Json, file: string) => {
         ...data,
         files: {
           ...data.files,
-          avatarAlt:
-            avatarAlt === undefined || avatarAlt === ""
-              ? data.displayName
-              : avatarAlt,
+          avatarAlt: hasText(avatarAlt) ? avatarAlt : data.displayName,
         },
       };
 

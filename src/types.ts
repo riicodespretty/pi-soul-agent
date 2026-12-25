@@ -11,6 +11,9 @@ import {
   SchemaIssue,
 } from "effect";
 
+/** Whether a text is there and not empty. */
+export const hasText = S.is(S.NonEmptyString);
+
 const describeIssue = SchemaIssue.makeFormatterDefault();
 
 const ignoreMisfit = (field: string) => (issue: SchemaIssue.Issue) =>

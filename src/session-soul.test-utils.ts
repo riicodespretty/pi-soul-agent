@@ -14,6 +14,7 @@ import { ActiveSoulPersistence } from "./persistence";
 import type { AppRuntime } from "./runtime";
 import { makeSoulSession } from "./session-soul";
 import type { Turn } from "./session-soul";
+import { hasText } from "./types";
 import type { HeartbeatMode } from "./types";
 
 /** The file with the saved soul. */
@@ -95,8 +96,7 @@ export class TestSession {
     }
 
     if (!isDropped) {
-      this.#systemPrompt =
-        head === undefined || head === "" ? ["OMP"] : ["OMP", head];
+      this.#systemPrompt = hasText(head) ? ["OMP", head] : ["OMP"];
     }
 
     const names: PromptNames = {};

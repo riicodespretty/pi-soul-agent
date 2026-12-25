@@ -6,6 +6,7 @@ import type { KnownSouls } from "./commands";
 import { notifyUI } from "./helpers/notify-ui";
 import type { AppRuntime } from "./runtime";
 import type { SoulSession } from "./session-soul";
+import { hasText } from "./types";
 
 /**
  * Register the handlers for the start, the change, the clearing and the compaction of a session.
@@ -87,10 +88,9 @@ export const registerBeforeAgentStartHandler = (
       : await runtime.runPromise(
           session.startPrompt(ctx.sessionManager).pipe(
             Effect.map(({ head, message }) => {
-              const systemPrompt =
-                head === undefined || head === ""
-                  ? undefined
-                  : [...event.systemPrompt, head];
+              const systemPrompt = hasText(head)
+                ? [...event.systemPrompt, head]
+                : undefined;
 
               return systemPrompt || message
                 ? { systemPrompt, message }

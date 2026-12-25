@@ -8,6 +8,7 @@ import {
   readJsonFile,
   readSoulFile,
 } from "./services/soul-fs";
+import { hasText } from "./types";
 import type { SoulManifest, WritableSoulManifestProps } from "./types";
 
 const SOUL_SEARCH_PATHS = [
@@ -136,7 +137,7 @@ const readSoul = (fs: FileSystem, key: string, path: string, level: number) =>
         return Effect.void;
       }
 
-      if (namedFile !== undefined && namedFile !== "") {
+      if (hasText(namedFile)) {
         return readAndSet(field, namedFile);
       }
 

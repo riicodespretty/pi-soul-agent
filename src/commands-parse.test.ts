@@ -1,26 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import piSoulAgent from "../.pi/extensions/soul";
 import { parseSoulCommandArgs } from "./commands";
-import { createFakeHost } from "./fake-host.test-utils";
-import { stubFolders } from "./folders.test-utils";
-
-const twoSouls = {
-  "~/.pi/agent/souls/coder-v2/SOUL.md": "Write code.",
-  "~/.pi/agent/souls/coder-v2/soul.json":
-    '{ "name": "coder", "displayName": "Coder", "description": "Writes code" }',
-  "~/.pi/agent/souls/riico/zen/SOUL.md": "Breathe.",
-  "~/.pi/agent/souls/riico/zen/soul.json":
-    '{ "name": "zen", "displayName": "riico/zen", "disclosure": { "summary": "Breathes" } }',
-};
-
-const startSession = () => {
-  stubFolders(twoSouls);
-  const host = createFakeHost();
-  piSoulAgent(host.pi);
-
-  return host;
-};
+import { startSession, twoSouls } from "./commands.test-utils";
 
 describe(parseSoulCommandArgs, () => {
   it("parses '--clear' as deactivate", () => {
@@ -164,7 +145,7 @@ describe("tab completion of /soul", () => {
   };
 
   it("answers with an array of flags, before any soul was listed", () => {
-    const host = startSession();
+    const { host } = startSession(twoSouls);
 
     expect(host.complete("soul", "--c")).toStrictEqual([
       {
@@ -193,7 +174,7 @@ describe("tab completion of /soul", () => {
   });
 
   it("answers with an array of the souls that the session start has listed", async () => {
-    const host = startSession();
+    const { host } = startSession(twoSouls);
 
     expect(host.complete("soul", "")).toStrictEqual([]);
 
@@ -220,7 +201,7 @@ describe("tab completion of /soul", () => {
     { args: "", command: "soul-info" },
     { args: "", command: "soul-heartbeat" },
   ])("offers every soul after /$command $args", async ({ command, args }) => {
-    const host = startSession();
+    const { host } = startSession(twoSouls);
 
     await host.run(command, args);
 

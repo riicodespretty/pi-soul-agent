@@ -1,46 +1,18 @@
 import fs from "node:fs";
 
-import { layer as NodeFileSystemLayer } from "@effect/platform-node/NodeFileSystem";
-import { layer as NodePathLayer } from "@effect/platform-node/NodePath";
 import { describe, it, expect } from "@effect/vitest";
-import { Cause, Effect, Layer, Option, Schema } from "effect";
+import { Cause, Effect, Option } from "effect";
 
-import piSoulAgent from "../.pi/extensions/soul";
+import {
+  ACTIVE_SOUL,
+  persistenceLayer,
+  startSession,
+  twoSouls,
+} from "./commands.test-utils";
 import { SoulLoadError } from "./errors";
-import { createFakeHost } from "./fake-host.test-utils";
 import { stubFolders } from "./folders.test-utils";
 import { describeCause } from "./helpers/notify-ui";
 import { ActiveSoulPersistence } from "./persistence";
-
-const ACTIVE_SOUL = "~/.pi/agent/.active-soul.json";
-
-const readJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json));
-
-const startSession = (files: Record<string, string> = {}) => {
-  const at = stubFolders(files);
-  const host = createFakeHost();
-  piSoulAgent(host.pi);
-
-  return {
-    at,
-    host,
-    logger: host.logger,
-    savedSoul: () => readJson(fs.readFileSync(at(ACTIVE_SOUL), "utf-8")),
-  };
-};
-
-const persistenceLayer = ActiveSoulPersistence.layer.pipe(
-  Layer.provideMerge(Layer.mergeAll(NodeFileSystemLayer, NodePathLayer))
-);
-
-const twoSouls = {
-  "~/.pi/agent/souls/coder-v2/soul.json":
-    '{ "name": "coder", "displayName": "Coder", "description": "Writes code" }',
-  "~/.pi/agent/souls/coder-v2/SOUL.md": "Write code.",
-  "~/.pi/agent/souls/riico/zen/soul.json":
-    '{ "name": "zen", "displayName": "riico/zen", "disclosure": { "summary": "Breathes" } }',
-  "~/.pi/agent/souls/riico/zen/SOUL.md": "Breathe.",
-};
 
 const twoSoulsListed = "coder-v2 — Coder\n  Writes code\nriico/zen\n  Breathes";
 const coderPrompt = "\n\n── Personality\n\nWrite code.";
@@ -400,7 +372,7 @@ describe.each([
   });
 
   it("is logged when a session starts without a saved soul, and the others are counted", async () => {
-    const { host, logger } = startSession(souls);
+    const { host } = startSession(souls);
 
     await host.emit("session_start");
 
@@ -410,21 +382,21 @@ describe.each([
         level: "info",
       },
     ]);
-    expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+    expect(host.logger.warn).toHaveBeenCalledExactlyOnceWith(
       expect.stringMatching(reason),
       {}
     );
   });
 
   it("is logged by /soul-list, which shows the others", async () => {
-    const { host, logger } = startSession(souls);
+    const { host } = startSession(souls);
 
     await host.run("soul-list");
 
     expect(host.notices).toStrictEqual([
       { message: twoSoulsListed, level: "info" },
     ]);
-    expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+    expect(host.logger.warn).toHaveBeenCalledExactlyOnceWith(
       expect.stringMatching(reason),
       {}
     );

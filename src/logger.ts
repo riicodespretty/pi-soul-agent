@@ -1,6 +1,8 @@
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import { Layer, Logger, References } from "effect";
 
+import { hasText } from "./types";
+
 const DEBUG_ENABLED =
   typeof process !== "undefined" && process.env?.PI_EXTENSIONS_DEBUG === "1";
 
@@ -20,10 +22,9 @@ export const loggerLayer = (logger: HostLogger) =>
 
         const text = String(message);
 
-        const context =
-          cause === undefined || cause === ""
-            ? annotations
-            : { ...annotations, cause };
+        const context = hasText(cause)
+          ? { ...annotations, cause }
+          : annotations;
 
         switch (options.logLevel) {
           case "Fatal":

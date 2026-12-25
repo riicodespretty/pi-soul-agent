@@ -13,6 +13,7 @@ import type { LoadedSoul } from "./loader";
 import type { AppRuntime } from "./runtime";
 import type { SoulSession } from "./session-soul";
 import { lawLines } from "./system-prompt";
+import { hasText } from "./types";
 import type { HeartbeatMode, ParsedSoulCommand } from "./types";
 
 const MAX_COMMON_INTERVAL = 1000;
@@ -341,10 +342,9 @@ export const registerSoulCommand = (
           );
 
           if (deprecated) {
-            const successor =
-              supersededBy === undefined || supersededBy === ""
-                ? ""
-                : ` Use ${supersededBy} instead.`;
+            const successor = hasText(supersededBy)
+              ? ` Use ${supersededBy} instead.`
+              : "";
 
             notifyUI(ctx, `This soul is deprecated.${successor}`, "warning");
           }
@@ -395,7 +395,7 @@ export const registerSoulInfoCommand = (
           msg += `\nPath: ${soul.path}`;
           msg += `\nLevel: ${soul.level}`;
 
-          if (avatar !== undefined && avatar !== "") {
+          if (hasText(avatar)) {
             msg += `\nAvatar: ${avatar} (${avatarAlt})`;
           }
 
@@ -456,7 +456,7 @@ export const registerSoulHeartbeatCommand = (
 
           const { heartbeatContent } = manifest;
 
-          if (heartbeatContent === undefined || heartbeatContent === "") {
+          if (!hasText(heartbeatContent)) {
             notifyUI(ctx, "This soul has no heartbeat content.", "info");
 
             return;

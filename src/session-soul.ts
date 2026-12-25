@@ -10,6 +10,7 @@ import { SoulSpecLoader } from "./loader";
 import type { LoadedSoul } from "./loader";
 import { ActiveSoulPersistence } from "./persistence";
 import { buildSystemPrompt } from "./system-prompt";
+import { hasText } from "./types";
 import type { HeartbeatMode } from "./types";
 
 /** The soul of a session, as it was when it was activated. */
@@ -201,7 +202,7 @@ const isLastRead = (
   }
 
   if (notice.customType === NO_SOUL_NOTICE) {
-    return prompt === undefined || prompt === "";
+    return !hasText(prompt);
   }
 
   const { details, shakeRewriteAt = 0 } = notice;
@@ -230,10 +231,7 @@ const takeBeat = (
 ) => {
   const heartbeatContent = soul?.manifest.heartbeatContent;
 
-  const isTaken =
-    conversation.beat !== "none" &&
-    heartbeatContent !== undefined &&
-    heartbeatContent !== "";
+  const isTaken = conversation.beat !== "none" && hasText(heartbeatContent);
 
   if (isTaken) {
     conversation.beat = next;
@@ -249,9 +247,7 @@ const recordTurn = (
   const { prompt } = conversation.head;
 
   const hasHead =
-    prompt !== undefined &&
-    prompt !== "" &&
-    systemPrompt.some((block) => block.includes(prompt));
+    hasText(prompt) && systemPrompt.some((block) => block.includes(prompt));
 
   conversation.turns += 1;
   delete conversation.queued;

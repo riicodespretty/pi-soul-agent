@@ -1,42 +1,14 @@
-import fs from "node:fs";
-
-import { layer as NodeFileSystemLayer } from "@effect/platform-node/NodeFileSystem";
-import { layer as NodePathLayer } from "@effect/platform-node/NodePath";
 import { describe, it, expect } from "@effect/vitest";
-import { Effect, Layer, Option, Schema } from "effect";
+import { Effect, Option } from "effect";
 
-import piSoulAgent from "../.pi/extensions/soul";
-import { createFakeHost } from "./fake-host.test-utils";
+import {
+  ACTIVE_SOUL,
+  persistenceLayer,
+  startSession,
+  twoSouls,
+} from "./commands.test-utils";
 import { stubFolders } from "./folders.test-utils";
 import { ActiveSoulPersistence } from "./persistence";
-
-const ACTIVE_SOUL = "~/.pi/agent/.active-soul.json";
-
-const readJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json));
-
-const startSession = (files: Record<string, string> = {}) => {
-  const at = stubFolders(files);
-  const host = createFakeHost();
-  piSoulAgent(host.pi);
-
-  return {
-    host,
-    savedSoul: () => readJson(fs.readFileSync(at(ACTIVE_SOUL), "utf-8")),
-  };
-};
-
-const persistenceLayer = ActiveSoulPersistence.layer.pipe(
-  Layer.provideMerge(Layer.mergeAll(NodeFileSystemLayer, NodePathLayer))
-);
-
-const twoSouls = {
-  "~/.pi/agent/souls/coder-v2/soul.json":
-    '{ "name": "coder", "displayName": "Coder", "description": "Writes code" }',
-  "~/.pi/agent/souls/coder-v2/SOUL.md": "Write code.",
-  "~/.pi/agent/souls/riico/zen/soul.json":
-    '{ "name": "zen", "displayName": "riico/zen", "disclosure": { "summary": "Breathes" } }',
-  "~/.pi/agent/souls/riico/zen/SOUL.md": "Breathe.",
-};
 
 const setHeartbeatMode = async (
   level: number,
