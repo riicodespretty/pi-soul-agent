@@ -1,11 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { Schema } from "effect";
 import { describe, expect, it } from "vitest";
 
 import piSoulAgent from "../.pi/extensions/soul";
 import { createFakeHost } from "./fake-host.test-utils";
 import { createTestRuntime, stubFolders } from "./folders.test-utils";
+import { inOrder } from "./in-order.test-utils";
 import { SoulSpecLoader } from "./loader";
 import { buildSystemPrompt } from "./system-prompt";
 
@@ -13,10 +15,12 @@ const FIXTURE = path.join(
   import.meta.dirname,
   "../test/fixtures/souls/evidence-coder-v2"
 );
-const textOf = (file: string) =>
-  fs.readFileSync(path.join(FIXTURE, file), "utf8");
 
-/** Puts the fixture into the first search folder of a new home. */
+const textOf = (file: string) =>
+  fs.readFileSync(path.join(FIXTURE, file), "utf-8");
+
+const readJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json));
+
 const installFixture = () => {
   const at = stubFolders();
   fs.cpSync(FIXTURE, at("~/.omp/agent/souls/evidence-coder-v2"), {
@@ -27,18 +31,20 @@ const installFixture = () => {
 const loadFixture = async (level: number) => {
   installFixture();
   const { logger, runtime } = createTestRuntime();
+
   const soul = await runtime.runPromise(
     SoulSpecLoader.use((loader) => loader.load("evidence-coder", level))
   );
+
   return { logger, soul };
 };
 
-/** A session with the extension and the soul at level 3. */
 const startWithFixture = async () => {
   installFixture();
   const host = createFakeHost();
   piSoulAgent(host.pi);
   await host.run("soul", "evidence-coder --level 3");
+
   return host;
 };
 
@@ -51,13 +57,15 @@ const LEVEL_3_SECTIONS: readonly (readonly [heading: string, file?: string])[] =
     ["Calibration Examples"],
     ["Good Outputs", "examples/good-outputs.md"],
   ];
+
 const promptOf = (sections: typeof LEVEL_3_SECTIONS) =>
   sections
-    .map(
-      ([heading, file]) =>
-        `\n\n── ${heading}${file ? `\n\n${textOf(file)}` : ""}`
-    )
+    .flatMap(([heading, file]) => [
+      `\n\n── ${heading}`,
+      file === undefined ? "" : `\n\n${textOf(file)}`,
+    ])
     .join("");
+
 const LEVEL_3_PROMPT = promptOf(LEVEL_3_SECTIONS);
 
 const LAWS = [
@@ -72,7 +80,7 @@ describe("a soul with the shape of bodhisattva-coder 4.0.0", () => {
     const { logger, soul } = await loadFixture(1);
 
     expect(soul.key).toBe("evidence-coder-v2");
-    expect(soul.manifest).toEqual({
+    expect(readJson(JSON.stringify(soul.manifest))).toStrictEqual({
       specVersion: "0.5",
       type: "persona",
       name: "evidence-coder",
@@ -88,7 +96,7 @@ describe("a soul with the shape of bodhisattva-coder 4.0.0", () => {
         openclaw: ">=2026.2.0",
         models: ["anthropic/*", "openai/*"],
         frameworks: ["openclaw", "omp"],
-        minTokenContext: 32000,
+        minTokenContext: 32_000,
       },
       allowedTools: ["read", "bash"],
       recommendedSkills: [
@@ -149,49 +157,58 @@ describe("a soul with the shape of bodhisattva-coder 4.0.0", () => {
 
     const result = await host.prompt(["OMP"]);
 
-    expect(result).toEqual({ systemPrompt: ["OMP", LEVEL_3_PROMPT] });
+    expect(result).toStrictEqual({ systemPrompt: ["OMP", LEVEL_3_PROMPT] });
+
     const prompt = result?.systemPrompt?.at(-1);
-    for (const text of [...LAWS, ...heartbeatLines])
+
+    for (const text of [...LAWS, ...heartbeatLines]) {
       expect(prompt).not.toContain(text);
+    }
   });
 
   it("sends HEARTBEAT.md on the 6th turn, and again on the 6th turn after a compaction", async () => {
     const host = await startWithFixture();
+
     const toolTurn = {
       message: { role: "assistant", stopReason: "toolUse" },
       toolResults: [{ toolName: "read", isError: false }],
     };
-    /** Runs turns, and returns the numbers of those that sent a message. The first one is 1. */
+
     const sendingTurns = async (count: number) => {
-      const sending: number[] = [];
-      for (let turn = 1; turn <= count; turn++) {
+      const turns = Array.from({ length: count }, (_, index) => index + 1);
+
+      const sending = await inOrder(turns, async (turn) => {
         const { length } = host.sent;
         await host.emit("turn_end", toolTurn);
-        if (host.sent.length > length) sending.push(turn);
-      }
-      return sending;
+
+        return host.sent.length > length ? [turn] : [];
+      });
+
+      return sending.flat();
     };
 
     await host.prompt();
     const activation = await sendingTurns(1);
-    // NOTE: a count that ran through the compaction would fire on the 4th turn after it.
     const before = await sendingTurns(8);
     host.branch.addCompaction();
     await host.emit("session_compact");
     const after = await sendingTurns(6);
 
-    expect({ activation, before, after }).toEqual({
+    expect({ activation, before, after }).toStrictEqual({
       activation: [],
       before: [6],
       after: [6],
     });
+
+    const content: unknown = expect.stringContaining(
+      textOf("HEARTBEAT.md").trim()
+    );
+
     const heartbeat = {
-      message: {
-        customType: "soul-heartbeat-reminder",
-        content: expect.stringContaining(textOf("HEARTBEAT.md").trim()),
-      },
+      message: { content, customType: "soul-heartbeat-reminder" },
       options: { deliverAs: "aside" },
     };
+
     expect(host.sent).toMatchObject([heartbeat, heartbeat]);
   });
 
@@ -202,7 +219,8 @@ describe("a soul with the shape of bodhisattva-coder 4.0.0", () => {
     await host.run("soul-info", "--full");
 
     const [, info, full] = host.notices.map(({ message }) => message);
-    expect(info).toMatch(/^Active soul: evidence-coder-v2 — Evidence Coder\n/);
+
+    expect(info).toMatch(/^Active soul: evidence-coder-v2 — Evidence Coder\n/u);
     expect(info).toContain(
       [
         "\nSafety laws:",

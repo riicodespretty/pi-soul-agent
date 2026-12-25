@@ -22,6 +22,10 @@ The rules of the session state have their own tests in `src/session-soul.test.ts
 
 The second row is the case of issue #1. An older version sent no heartbeat for the rest of a session when no soul was active on turn 6.
 
+The fourth row shows a ramp and then a plateau. The gaps grow from 12 to 18 and to 72 turns. From the fourth heartbeat on, the gap stays at 108 turns.
+
+`src/compatibility.test.ts` runs 9 turns, a compaction and 6 more turns. The first turn is the activation, so the first heartbeat comes on the 6th of the 8 turns after it. The compaction starts the count again, so the next heartbeat comes on the 6th turn after it. A count that ran through the compaction would send it on the 4th.
+
 ## Two sessions in one process
 
 One test calls the entry twice with two fake hosts. Both sessions have the same soul and the same mode, and both must get their heartbeats. This is the case in which older versions sent only one.
@@ -29,6 +33,17 @@ One test calls the entry twice with two fake hosts. Both sessions have the same 
 ## One test looks before it waits
 
 OMP does not wait for the `turn_end` handler. So the test "sends a heartbeat before the handler returns" checks the sent messages first and waits for the handler after that. A test that waits first would not notice a pause in the handler.
+
+## A notice is awaited and not polled
+
+After `session_switch` with `new`, the handler returns before the notice is there, because OMP then empties the screen. `nextNotice()` of the fake host is a promise that the next `ui.notify` call resolves. The test empties the list of notices first, as OMP does, and then awaits it.
+
+## The parts of OMP that the fake host copies
+
+- OMP keeps the system prompt of the last prompt after a run ends. So `getSystemPrompt()` answers with it in every later event.
+- The message in the result of `before_agent_start` becomes a session entry. So `prompt` adds it to the branch.
+- OMP reads an undefined field of that result like a missing one. So `prompt` leaves such a field out, and a test can compare the whole result.
+- The fake host has only the parts of OMP's interface that the extension uses. Its casts are the only ones in the tests, and each has a `SAFETY:` line that names these parts.
 
 ## What the fake host cannot show
 

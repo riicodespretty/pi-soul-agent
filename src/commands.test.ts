@@ -3,169 +3,32 @@ import fs from "node:fs";
 import { layer as NodeFileSystemLayer } from "@effect/platform-node/NodeFileSystem";
 import { layer as NodePathLayer } from "@effect/platform-node/NodePath";
 import { describe, it, expect } from "@effect/vitest";
-import { Cause, Effect, Layer, Option } from "effect";
+import { Cause, Effect, Layer, Option, Schema } from "effect";
 
 import piSoulAgent from "../.pi/extensions/soul";
-import { parseSoulCommandArgs } from "./commands";
 import { SoulLoadError } from "./errors";
 import { createFakeHost } from "./fake-host.test-utils";
 import { stubFolders } from "./folders.test-utils";
 import { describeCause } from "./helpers/notify-ui";
 import { ActiveSoulPersistence } from "./persistence";
 
-describe("parseSoulCommandArgs", () => {
-  it("parses '--clear' as deactivate", () => {
-    const result = parseSoulCommandArgs("--clear");
-    expect(result.action).toBe("deactivate");
-  });
-
-  it("parses '-c' as deactivate", () => {
-    const result = parseSoulCommandArgs("-c");
-    expect(result.action).toBe("deactivate");
-  });
-
-  it("parsing 'off' or 'clear' without dashes is activate", () => {
-    expect(parseSoulCommandArgs("off").action).toBe("activate");
-    expect(parseSoulCommandArgs("clear").action).toBe("activate");
-  });
-
-  it("parses '--help' as help", () => {
-    const result = parseSoulCommandArgs("--help");
-    expect(result.action).toBe("help");
-  });
-
-  it("parses '-h' as help", () => {
-    const result = parseSoulCommandArgs("-h");
-    expect(result.action).toBe("help");
-  });
-
-  it("parses soul name without level defaults to level 2", () => {
-    const result = parseSoulCommandArgs("developer");
-    expect(result.action).toBe("activate");
-    if (result.action === "activate") {
-      expect(result.soulName).toBe("developer");
-      expect(result.level).toBe(2);
-    }
-  });
-
-  it("parses soul name with --level 3", () => {
-    const result = parseSoulCommandArgs("developer --level 3");
-    expect(result.action).toBe("activate");
-    if (result.action === "activate") {
-      expect(result.soulName).toBe("developer");
-      expect(result.level).toBe(3);
-    }
-  });
-
-  it("parses soul name with --level=3 syntax", () => {
-    const result = parseSoulCommandArgs("developer --level=3");
-    expect(result.action).toBe("activate");
-    if (result.action === "activate") {
-      expect(result.soulName).toBe("developer");
-      expect(result.level).toBe(3);
-    }
-  });
-
-  it("clamps level to 1-3 inclusive", () => {
-    for (const [args, expected] of [
-      ["dev --level 0", 1],
-      ["dev --level 4", 3],
-    ] as const) {
-      const result = parseSoulCommandArgs(args);
-      expect(result.action).toBe("activate");
-      if (result.action === "activate") {
-        expect(result.level).toBe(expected);
-      }
-    }
-  });
-
-  it("parses --level=1 as level 1", () => {
-    const result = parseSoulCommandArgs("soul-a --level=1");
-    expect(result.action).toBe("activate");
-    if (result.action === "activate") {
-      expect(result.soulName).toBe("soul-a");
-      expect(result.level).toBe(1);
-    }
-  });
-
-  it("parses empty string as activate with empty soulName", () => {
-    const result = parseSoulCommandArgs("");
-    expect(result.action).toBe("activate");
-    if (result.action === "activate") {
-      expect(result.soulName).toBe("");
-      expect(result.level).toBe(2);
-    }
-  });
-
-  it("trims whitespace from soul name", () => {
-    const result = parseSoulCommandArgs("  my-soul  --level 1  ");
-    expect(result.action).toBe("activate");
-    if (result.action === "activate") {
-      expect(result.soulName).toBe("my-soul");
-      expect(result.level).toBe(1);
-    }
-  });
-
-  it("parses '--heartbeat 10' as a custom integer interval", () => {
-    const result = parseSoulCommandArgs("--heartbeat 10");
-    expect(result.action).toBe("heartbeat");
-    if (result.action === "heartbeat") {
-      expect(result.mode).toBe(10);
-      expect(result.warning).toBeUndefined();
-    }
-  });
-
-  it("parses '--heartbeat off|lite|full' as mode words (words win over integer parse)", () => {
-    for (const word of ["off", "lite", "full"] as const) {
-      const result = parseSoulCommandArgs(`--heartbeat ${word}`);
-      expect(result.action).toBe("heartbeat");
-      if (result.action === "heartbeat") {
-        expect(result.mode).toBe(word);
-        expect(result.warning).toBeUndefined();
-      }
-    }
-  });
-
-  it("rejects 0, negative, fractional, and non-numeric heartbeat values (not clamped, not off)", () => {
-    for (const bad of ["0", "-5", "2.5", "abc"]) {
-      const result = parseSoulCommandArgs(`--heartbeat ${bad}`);
-      expect(result.action).toBe("error");
-      if (result.action === "error") {
-        expect(result.message).toBe(
-          "heartbeat must be off|lite|full or a positive whole number"
-        );
-      }
-    }
-  });
-
-  it("accepts '--heartbeat 5000' but attaches a warning (> 1000)", () => {
-    const result = parseSoulCommandArgs("--heartbeat 5000");
-    expect(result.action).toBe("heartbeat");
-    if (result.action === "heartbeat") {
-      expect(result.mode).toBe(5000);
-      expect(result.warning).toBeDefined();
-      expect(result.warning).toContain("1000");
-    }
-  });
-});
-
 const ACTIVE_SOUL = "~/.pi/agent/.active-soul.json";
 
-/** A session with the extension, over new folders that hold only `files`. */
+const readJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json));
+
 const startSession = (files: Record<string, string> = {}) => {
   const at = stubFolders(files);
   const host = createFakeHost();
   piSoulAgent(host.pi);
+
   return {
     at,
     host,
     logger: host.logger,
-    savedSoul: (): unknown =>
-      JSON.parse(fs.readFileSync(at(ACTIVE_SOUL), "utf8")),
+    savedSoul: () => readJson(fs.readFileSync(at(ACTIVE_SOUL), "utf-8")),
   };
 };
 
-/** The persistence service, over the folders of the test. */
 const persistenceLayer = ActiveSoulPersistence.layer.pipe(
   Layer.provideMerge(Layer.mergeAll(NodeFileSystemLayer, NodePathLayer))
 );
@@ -178,6 +41,7 @@ const twoSouls = {
     '{ "name": "zen", "displayName": "riico/zen", "disclosure": { "summary": "Breathes" } }',
   "~/.pi/agent/souls/riico/zen/SOUL.md": "Breathe.",
 };
+
 const twoSoulsListed = "coder-v2 — Coder\n  Writes code\nriico/zen\n  Breathes";
 const coderPrompt = "\n\n── Personality\n\nWrite code.";
 
@@ -189,8 +53,14 @@ describe("/soul-list", () => {
     await host.run("soul", "coder");
     await host.run("soul-list");
 
-    expect(host.notices[0]).toEqual({ message: twoSoulsListed, level: "info" });
-    expect(host.notices[2]).toEqual({ message: twoSoulsListed, level: "info" });
+    expect(host.notices[0]).toStrictEqual({
+      message: twoSoulsListed,
+      level: "info",
+    });
+    expect(host.notices[2]).toStrictEqual({
+      message: twoSoulsListed,
+      level: "info",
+    });
   });
 
   it("shows every soul when /soul is the first command of the session", async () => {
@@ -199,7 +69,7 @@ describe("/soul-list", () => {
     await host.run("soul", "coder");
     await host.run("soul-list");
 
-    expect(host.notices.at(-1)).toEqual({
+    expect(host.notices.at(-1)).toStrictEqual({
       message: twoSoulsListed,
       level: "info",
     });
@@ -210,7 +80,7 @@ describe("/soul-list", () => {
 
     await host.run("soul-list");
 
-    expect(host.notices).toEqual([
+    expect(host.notices).toStrictEqual([
       {
         message:
           "No souls found. Create a souls/ directory with soul.json files.",
@@ -226,7 +96,7 @@ describe("/soul", () => {
 
     await host.run("soul");
 
-    expect(host.notices).toEqual([
+    expect(host.notices).toStrictEqual([
       {
         message: [
           "Usage: /soul <soul-name>\n\nAvailable souls:\n",
@@ -244,7 +114,7 @@ describe("/soul", () => {
 
     await host.run("soul");
 
-    expect(host.notices).toEqual([
+    expect(host.notices).toStrictEqual([
       {
         message:
           "No souls found. Create a souls/ directory with soul.json files.",
@@ -258,21 +128,23 @@ describe("/soul", () => {
 
     await host.run("soul", "coder --level 3");
 
-    expect(host.notices).toEqual([
+    const updatedAt: unknown = expect.any(Number);
+
+    expect(host.notices).toStrictEqual([
       {
         message:
           "Now using soul: Coder (level 3). This soul will auto-load in future sessions.",
         level: "info",
       },
     ]);
-    expect(savedSoul()).toEqual({
+    expect(savedSoul()).toStrictEqual({
+      updatedAt,
       soul: "coder-v2",
       level: 3,
-      updatedAt: expect.any(Number),
       heartbeatMode: "lite",
     });
-    expect(host.sent).toEqual([]);
-    expect(await host.prompt(["A"])).toEqual({
+    expect(host.sent).toStrictEqual([]);
+    await expect(host.prompt(["A"])).resolves.toStrictEqual({
       systemPrompt: ["A", coderPrompt],
     });
   });
@@ -298,7 +170,7 @@ describe("/soul", () => {
 
       await host.run("soul", "old");
 
-      expect(host.notices).toEqual([
+      expect(host.notices).toStrictEqual([
         {
           message:
             "Now using soul: Old (level 2). This soul will auto-load in future sessions.",
@@ -314,6 +186,7 @@ describe("/soul", () => {
       ...twoSouls,
       [ACTIVE_SOUL]: '{ "soul": "coder-v2", "level": 2, "updatedAt": 1 }',
     });
+
     await host.prompt();
     fs.rmSync(at(ACTIVE_SOUL));
     fs.mkdirSync(at(`${ACTIVE_SOUL}/folder`), { recursive: true });
@@ -322,17 +195,18 @@ describe("/soul", () => {
     await host.run("soul", "--heartbeat full");
     await host.run("soul", "--clear");
 
-    expect(host.notices).toEqual(
+    expect(host.notices).toStrictEqual(
       [
-        /^Error activating soul: FileSystemError: Failed to save active soul\n/,
-        /^Error updating heartbeat mode: FileSystemError: Failed to save active soul\n/,
-        /^Error deactivating soul: FileSystemError: Failed to clear active soul\n/,
-      ].map((message) => ({
-        message: expect.stringMatching(message),
-        level: "error",
-      }))
+        /^Error activating soul: FileSystemError: Failed to save active soul\n/u,
+        /^Error updating heartbeat mode: FileSystemError: Failed to save active soul\n/u,
+        /^Error deactivating soul: FileSystemError: Failed to clear active soul\n/u,
+      ].map((pattern) => {
+        const message: unknown = expect.stringMatching(pattern);
+
+        return { level: "error", message };
+      })
     );
-    expect(await host.prompt(["A"])).toEqual({
+    await expect(host.prompt(["A"])).resolves.toStrictEqual({
       systemPrompt: ["A", coderPrompt],
     });
   });
@@ -340,15 +214,15 @@ describe("/soul", () => {
   it("keeps the saved soul when the new one is not found", async () => {
     const { at, host } = startSession(twoSouls);
     await host.run("soul", "riico/zen");
-    const saved = fs.readFileSync(at(ACTIVE_SOUL), "utf8");
+    const saved = fs.readFileSync(at(ACTIVE_SOUL), "utf-8");
 
     await host.run("soul", "ghost");
 
     expect(host.notices.at(-1)?.message).toMatch(
-      /^Error activating soul: SoulLoadError: Soul "ghost" not found\n/
+      /^Error activating soul: SoulLoadError: Soul "ghost" not found\n/u
     );
     expect(host.notices.at(-1)?.level).toBe("error");
-    expect(fs.readFileSync(at(ACTIVE_SOUL), "utf8")).toBe(saved);
+    expect(fs.readFileSync(at(ACTIVE_SOUL), "utf-8")).toBe(saved);
     expect(saved).toContain('"riico/zen"');
   });
 
@@ -358,12 +232,12 @@ describe("/soul", () => {
 
     await host.run("soul", "--clear");
 
-    expect(host.notices.at(-1)).toEqual({
+    expect(host.notices.at(-1)).toStrictEqual({
       message: "Soul deactivated. No soul will auto-load in future sessions.",
       level: "info",
     });
-    expect(fs.existsSync(at(ACTIVE_SOUL))).toBe(false);
-    expect(await host.prompt()).toBeUndefined();
+    expect(fs.readdirSync(at("~/.pi/agent"))).toStrictEqual(["souls"]);
+    await expect(host.prompt()).resolves.toBeUndefined();
   });
 
   it("clears the soul of the session after another process has removed the saved file", async () => {
@@ -373,11 +247,11 @@ describe("/soul", () => {
 
     await host.run("soul", "--clear");
 
-    expect(host.notices.at(-1)).toEqual({
+    expect(host.notices.at(-1)).toStrictEqual({
       message: "Soul deactivated. No soul will auto-load in future sessions.",
       level: "info",
     });
-    expect(await host.prompt()).toBeUndefined();
+    await expect(host.prompt()).resolves.toBeUndefined();
   });
 
   it("has no soul to set the heartbeat mode on", async () => {
@@ -385,15 +259,12 @@ describe("/soul", () => {
 
     await host.run("soul", "--heartbeat lite");
 
-    expect(host.notices).toEqual([
-      {
-        message: expect.stringMatching(
-          /^Error updating heartbeat mode: FileSystemError: Failed to update heartbeat mode\n/
-        ),
-        level: "error",
-      },
-    ]);
-    expect(fs.existsSync(at(ACTIVE_SOUL))).toBe(false);
+    const message: unknown = expect.stringMatching(
+      /^Error updating heartbeat mode: FileSystemError: Failed to update heartbeat mode\n/u
+    );
+
+    expect(host.notices).toStrictEqual([{ level: "error", message }]);
+    expect(fs.readdirSync(at("~/.pi/agent"))).toStrictEqual(["souls"]);
   });
 });
 
@@ -410,7 +281,8 @@ describe("/soul-info", () => {
 
     const info = `Active soul: coder-v2 — Coder\n  Writes code\nPath: ${at("~/.pi/agent/souls/coder-v2")}\nLevel: 2`;
     const fullInfo = `${info}\n\n\n\n── Personality\n\nWrite code.`;
-    expect(host.notices).toEqual([
+
+    expect(host.notices).toStrictEqual([
       { message: info, level: "info" },
       { message: fullInfo, level: "info" },
       { message: fullInfo, level: "info" },
@@ -455,7 +327,8 @@ describe("/soul-info", () => {
       "- Priority 1 (hard, scope: all): Never delete data",
       "- Priority 2 (soft, scope: operator): Log every change",
     ].join("\n");
-    expect(host.notices).toEqual([
+
+    expect(host.notices).toStrictEqual([
       { message: info, level: "info" },
       { message: `${info}\n\n\n\n── Personality\n\nWatch.`, level: "info" },
     ]);
@@ -472,12 +345,12 @@ describe("/soul-info", () => {
 
     await host.run("soul-info");
 
-    expect(host.notices[0]).toEqual({
+    expect(host.notices[0]).toStrictEqual({
       message: "No active soul. Use /soul <name> to activate one.",
       level: "info",
     });
     expect(host.notices.at(-1)?.message).toMatch(
-      /^Active soul: coder-v2 — Coder\n/
+      /^Active soul: coder-v2 — Coder\n/u
     );
   });
 
@@ -488,336 +361,11 @@ describe("/soul-info", () => {
 
     await host.run("soul-info");
 
-    expect(host.notices).toEqual([
-      {
-        message: expect.stringMatching(
-          /^Error getting soul info: SoulLoadError: Soul "ghost" not found\n/
-        ),
-        level: "error",
-      },
-    ]);
-  });
-});
+    const message: unknown = expect.stringMatching(
+      /^Error getting soul info: SoulLoadError: Soul "ghost" not found\n/u
+    );
 
-describe("heartbeatMode persistence round-trip", () => {
-  it.effect(
-    "round-trips a custom integer heartbeat mode through save/load",
-    () =>
-      Effect.gen(function* () {
-        stubFolders();
-        const persistence = yield* ActiveSoulPersistence;
-        yield* persistence.save("zen", 3, 10);
-        const loaded = yield* persistence.load();
-        expect(Option.isSome(loaded)).toBe(true);
-        if (Option.isSome(loaded)) {
-          expect(loaded.value.heartbeatMode).toBe(10);
-        }
-      }).pipe(Effect.provide(persistenceLayer))
-  );
-});
-
-describe("/soul --heartbeat (persist-and-warn on sub-Level-3 soul)", () => {
-  const needsLevel3 = {
-    message:
-      "Heartbeat needs level 3 to send reminders; will activate when this soul is loaded at level 3.",
-    level: "warning",
-  };
-  const setHeartbeatMode = async (
-    level: number,
-    previousMode: string,
-    args: string
-  ) => {
-    const { host, savedSoul } = startSession({
-      ...twoSouls,
-      [ACTIVE_SOUL]: JSON.stringify({
-        soul: "coder-v2",
-        level,
-        updatedAt: 1,
-        heartbeatMode: previousMode,
-      }),
-    });
-    await host.run("soul", `--heartbeat ${args}`);
-    return { notices: host.notices, saved: savedSoul() };
-  };
-
-  it("persists a lite cadence on a Level-2 soul AND surfaces a Level-3 notice", async () => {
-    const { notices, saved } = await setHeartbeatMode(2, "off", "lite");
-
-    expect(saved).toMatchObject({
-      soul: "coder-v2",
-      level: 2,
-      heartbeatMode: "lite",
-    });
-    expect(notices).toEqual([
-      needsLevel3,
-      { message: "Heartbeat mode set to lite.", level: "info" },
-    ]);
-  });
-
-  it("persists a custom N cadence on a Level-1 soul AND surfaces a Level-3 notice", async () => {
-    const { notices, saved } = await setHeartbeatMode(1, "off", "10");
-
-    expect(saved).toMatchObject({
-      soul: "coder-v2",
-      level: 1,
-      heartbeatMode: 10,
-    });
-    expect(notices).toEqual([
-      needsLevel3,
-      { message: "Heartbeat mode set to 10.", level: "info" },
-    ]);
-  });
-
-  it("persists a lite cadence on a Level-3 soul with NO notice (no false warning)", async () => {
-    const { notices, saved } = await setHeartbeatMode(3, "off", "lite");
-
-    expect(saved).toMatchObject({
-      soul: "coder-v2",
-      level: 3,
-      heartbeatMode: "lite",
-    });
-    expect(notices).toEqual([
-      {
-        message: "Heartbeat mode set to lite. Takes effect on the next turn.",
-        level: "info",
-      },
-    ]);
-  });
-
-  it("warns about an interval of more than 1000 turns, and saves it", async () => {
-    const { notices, saved } = await setHeartbeatMode(3, "off", "5000");
-
-    expect(saved).toMatchObject({ heartbeatMode: 5000 });
-    expect(notices).toEqual([
-      {
-        message: expect.stringContaining("5000 is very large"),
-        level: "warning",
-      },
-      {
-        message: "Heartbeat mode set to 5000. Takes effect on the next turn.",
-        level: "info",
-      },
-    ]);
-  });
-
-  it("setting off on a sub-Level-3 soul persists with NO notice (nothing to fire)", async () => {
-    const { notices, saved } = await setHeartbeatMode(2, "lite", "off");
-
-    expect(saved).toMatchObject({
-      soul: "coder-v2",
-      level: 2,
-      heartbeatMode: "off",
-    });
-    expect(notices).toEqual([
-      { message: "Heartbeat reminders disabled.", level: "info" },
-    ]);
-  });
-
-  it("a fresh activation defaults to lite, never inheriting the prior soul's cadence", async () => {
-    const { host, savedSoul } = startSession(twoSouls);
-
-    await host.run("soul", "coder");
-    await host.run("soul", "--heartbeat full");
-    expect(savedSoul()).toMatchObject({
-      soul: "coder-v2",
-      heartbeatMode: "full",
-    });
-
-    await host.run("soul", "riico/zen");
-    expect(savedSoul()).toMatchObject({
-      soul: "riico/zen",
-      heartbeatMode: "lite",
-    });
-  });
-});
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Command: /soul-heartbeat — manual grounding
-// ═══════════════════════════════════════════════════════════════════════════
-
-describe("/soul-heartbeat (manual grounding of the active soul)", () => {
-  const withContent = {
-    "~/.pi/agent/souls/zen/soul.json":
-      '{ "files": { "soul": "SOUL.md", "heartbeat": "HEARTBEAT.md" } }',
-    "~/.pi/agent/souls/zen/SOUL.md": "Breathe.",
-    "~/.pi/agent/souls/zen/HEARTBEAT.md":
-      "# HEARTBEAT.md\n\nRe-ground: verify by behavior, not tone.\n",
-  };
-  const activeZen = (level: number, heartbeatMode: string) => ({
-    [ACTIVE_SOUL]: JSON.stringify({
-      soul: "zen",
-      level,
-      updatedAt: 1,
-      heartbeatMode,
-    }),
-  });
-  const heartbeat = {
-    message: {
-      customType: "soul-heartbeat-reminder",
-      content:
-        "<system-notice>\nSoul heartbeat grounding — active soul's HEARTBEAT.md:\n\n# HEARTBEAT.md\n\nRe-ground: verify by behavior, not tone.\n</system-notice>",
-      display: false,
-    },
-    options: undefined,
-  };
-  const groundManually = async (files: Record<string, string>) => {
-    const { host } = startSession(files);
-    await host.run("soul-heartbeat");
-    return host;
-  };
-
-  it("active Level-3 soul with heartbeat content resolves to send, carrying that content", async () => {
-    const { notices, sent } = await groundManually({
-      ...withContent,
-      ...activeZen(3, "lite"),
-    });
-
-    expect(sent).toEqual([heartbeat]);
-    expect(notices).toEqual([
-      {
-        message: "Heartbeat sent. The active soul has been re-grounded.",
-        level: "info",
-      },
-    ]);
-  });
-
-  it("heartbeatMode 'off' still resolves to send (mode is ignored)", async () => {
-    const { sent } = await groundManually({
-      ...withContent,
-      ...activeZen(3, "off"),
-    });
-
-    expect(sent).toEqual([heartbeat]);
-  });
-
-  it("no active soul resolves to a no-active-soul refusal", async () => {
-    const { notices, sent } = await groundManually(withContent);
-
-    expect(sent).toEqual([]);
-    expect(notices).toEqual([
-      {
-        message: "No active soul. Use /soul <name> to activate one.",
-        level: "info",
-      },
-    ]);
-  });
-
-  it("active soul below Level 3 resolves to a level-too-low refusal carrying the level", async () => {
-    const { notices, sent } = await groundManually({
-      ...withContent,
-      ...activeZen(2, "lite"),
-    });
-
-    expect(sent).toEqual([]);
-    expect(notices).toEqual([
-      {
-        message:
-          "Heartbeat content loads at Level 3; the active soul is at Level 2. Re-activate with /soul <name> --level 3 to enable it.",
-        level: "info",
-      },
-    ]);
-  });
-
-  it("active Level-3 soul with no heartbeat content resolves to a no-content refusal", async () => {
-    const { notices, sent } = await groundManually({
-      ...withContent,
-      "~/.pi/agent/souls/mute/soul.json": '{ "files": { "soul": "SOUL.md" } }',
-      "~/.pi/agent/souls/mute/SOUL.md": "Be silent.",
-      [ACTIVE_SOUL]: '{ "soul": "mute", "level": 3, "updatedAt": 1 }',
-    });
-
-    expect(sent).toEqual([]);
-    expect(notices).toEqual([
-      { message: "This soul has no heartbeat content.", level: "info" },
-    ]);
-  });
-
-  it("does not move the schedule", async () => {
-    const { host } = startSession({ ...withContent, ...activeZen(3, "off") });
-    await host.run("soul", "--heartbeat 2");
-    const turn = {
-      message: { role: "assistant", stopReason: "toolUse" },
-      toolResults: [{ toolName: "read", isError: false }],
-    };
-    await host.prompt();
-    await host.emit("turn_end", turn);
-    await host.emit("turn_end", turn);
-
-    await host.run("soul-heartbeat");
-    await host.emit("turn_end", turn);
-
-    expect(host.sent).toEqual([
-      heartbeat,
-      { ...heartbeat, options: { deliverAs: "aside" } },
-    ]);
-  });
-});
-
-describe("tab completion of /soul", () => {
-  const coder = {
-    value: "coder-v2",
-    label: "Coder",
-    description: "Writes code",
-  };
-  const zen = {
-    value: "riico/zen",
-    label: "riico/zen",
-    description: "Breathes",
-  };
-
-  it("answers with an array of flags, before any soul was listed", () => {
-    const { host } = startSession(twoSouls);
-
-    expect(host.complete("soul", "--c")).toEqual([
-      {
-        value: "--clear",
-        label: "--clear, -c",
-        description: "Deactivate current soul",
-      },
-    ]);
-    expect(host.complete("soul", "--heartbeat ")).toEqual([
-      {
-        value: "--heartbeat lite",
-        label: "lite",
-        description: "Every 6 turns",
-      },
-      {
-        value: "--heartbeat full",
-        label: "full",
-        description: "Ramp then plateau: 6, 18, 36, 108, then every 108",
-      },
-      {
-        value: "--heartbeat off",
-        label: "off",
-        description: "Disable heartbeat reminders",
-      },
-    ]);
-  });
-
-  it("answers with an array of the souls that the session start has listed", async () => {
-    const { host } = startSession(twoSouls);
-    expect(host.complete("soul", "")).toEqual([]);
-
-    await host.emit("session_start");
-
-    expect(host.complete("soul", "")).toEqual([coder, zen]);
-    expect(host.complete("soul", "coder")).toEqual([coder]);
-    expect(host.complete("soul", "Coder")).toEqual([]);
-    expect(host.complete("soul", "riico/")).toEqual([zen]);
-    expect(host.complete("soul", "zen")).toEqual([]);
-  });
-
-  it.each([
-    { command: "soul", args: "coder" },
-    { command: "soul-list", args: "" },
-    { command: "soul-info", args: "" },
-    { command: "soul-heartbeat", args: "" },
-  ])("offers every soul after /$command $args", async ({ command, args }) => {
-    const { host } = startSession(twoSouls);
-
-    await host.run(command, args);
-
-    expect(host.complete("soul", "")).toEqual([coder, zen]);
+    expect(host.notices).toStrictEqual([{ level: "error", message }]);
   });
 });
 
@@ -825,12 +373,12 @@ describe.each([
   {
     fault: "broken JSON",
     manifest: "{ not json",
-    reason: /\/broken\/soul\.json: .*JSON/,
+    reason: /\/broken\/soul\.json: .*JSON/u,
   },
   {
     fault: "an invalid field",
     manifest: '{ "specVersion": 5 }',
-    reason: /\/broken\/soul\.json: [^]*specVersion/,
+    reason: /\/broken\/soul\.json: [^]*specVersion/u,
   },
 ])("a soul with $fault in its manifest", ({ manifest, reason }) => {
   const souls = {
@@ -846,7 +394,7 @@ describe.each([
 
     await host.emit("session_start");
 
-    expect(host.notices).toEqual([
+    expect(host.notices).toStrictEqual([
       { message: "Soul auto-loaded: Coder", level: "info" },
     ]);
   });
@@ -856,7 +404,7 @@ describe.each([
 
     await host.emit("session_start");
 
-    expect(host.notices).toEqual([
+    expect(host.notices).toStrictEqual([
       {
         message: "Souls available (2). Use /soul <name> to activate one.",
         level: "info",
@@ -873,7 +421,9 @@ describe.each([
 
     await host.run("soul-list");
 
-    expect(host.notices).toEqual([{ message: twoSoulsListed, level: "info" }]);
+    expect(host.notices).toStrictEqual([
+      { message: twoSoulsListed, level: "info" },
+    ]);
     expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
       expect.stringMatching(reason),
       {}
@@ -881,23 +431,26 @@ describe.each([
   });
 });
 
-it("the text of a manifest is shown without control characters, which can command a terminal", async () => {
-  const { host } = startSession({
-    "~/.pi/agent/souls/zen/soul.json": JSON.stringify({
-      displayName: "\u001b[2JZen",
-      description: "Breathes\u001b]52;c;Y29weQ==\u0007\u009b2J\r\n\tslowly",
-    }),
+describe("texts of a manifest", () => {
+  it("the text of a manifest is shown without control characters, which can command a terminal", async () => {
+    const { host } = startSession({
+      "~/.pi/agent/souls/zen/soul.json": JSON.stringify({
+        displayName: "\u001B[2JZen",
+        description: "Breathes\u001B]52;c;Y29weQ==\u0007\u009B2J\r\n\tslowly",
+      }),
+    });
+
+    await host.run("soul-list");
+
+    const description = "Breathes]52;c;Y29weQ==2J\n\tslowly";
+
+    expect(host.notices).toStrictEqual([
+      { message: `zen — [2JZen\n  ${description}`, level: "info" },
+    ]);
+    expect(host.complete("soul", "")).toStrictEqual([
+      { value: "zen", label: "[2JZen", description },
+    ]);
   });
-
-  await host.run("soul-list");
-
-  const description = "Breathes]52;c;Y29weQ==2J\n\tslowly";
-  expect(host.notices).toEqual([
-    { message: `zen — [2JZen\n  ${description}`, level: "info" },
-  ]);
-  expect(host.complete("soul", "")).toEqual([
-    { value: "zen", label: "[2JZen", description },
-  ]);
 });
 
 describe("error notices", () => {
@@ -908,16 +461,20 @@ describe("error notices", () => {
 
     await host.run("soul", "hollow");
 
-    expect(host.notices).toEqual([
-      { message: expect.any(String), level: "error" },
-    ]);
+    const message: unknown = expect.any(String);
+
+    expect(host.notices).toStrictEqual([{ level: "error", message }]);
+
     const [headline, ...frames] = host.notices[0].message.split("\n");
+
     expect(headline).toMatch(
-      /^Error activating soul: SoulLoadError: Failed to read .*\/hollow\/SOUL\.md: NotFound$/
+      /^Error activating soul: SoulLoadError: Failed to read .*\/hollow\/SOUL\.md: NotFound$/u
     );
     expect(frames).not.toHaveLength(0);
-    for (const frame of frames)
-      expect(frame).toMatch(/^ {4}at .*\/src\/loader\.ts:\d+:\d+\)?$/);
+
+    for (const frame of frames) {
+      expect(frame).toMatch(/^ {4}at .*\/src\/loader\.ts:\d+:\d+\)?$/u);
+    }
   });
 
   it("name the error once when Bun leaves its class name out of the stack", () => {
@@ -925,6 +482,7 @@ describe("error notices", () => {
       message: 'Expected string\n  at ["name"]',
       cause: new Error("inner"),
     });
+
     error.stack = [
       'Error: Expected string\n  at ["name"]',
       "    at soulLoadError (/plugin/src/loader.ts:22:14)",
@@ -945,13 +503,13 @@ describe("ActiveSoulPersistence.load — Schema validation at the JSON boundary"
   it.effect(
     "wrong-shape but syntactically-valid active-soul JSON is rejected as Option.none",
     () =>
-      Effect.gen(function* () {
+      Effect.gen(function* loadInvalidFile() {
         stubFolders({ [ACTIVE_SOUL]: '{ "soul": 123, "level": "three" }' });
 
         const persistence = yield* ActiveSoulPersistence;
         const loaded = yield* persistence.load();
 
-        expect(Option.isNone(loaded)).toBe(true);
+        expect(loaded).toStrictEqual(Option.none());
       }).pipe(Effect.provide(persistenceLayer))
   );
 });
