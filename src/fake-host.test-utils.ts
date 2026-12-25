@@ -1,6 +1,11 @@
+import type {
+  CompactionEntry,
+  ExtensionAPI,
+  SessionEntry,
+} from "@oh-my-pi/pi-coding-agent";
 import { vi } from "vitest";
-import type { CompactionEntry, ExtensionAPI, SessionEntry } from "@oh-my-pi/pi-coding-agent";
-import type { HiddenMessage } from "../src/heartbeat-notice";
+
+import type { HiddenMessage } from "./heartbeat-notice";
 
 type EventHandler = (event: unknown, ctx: unknown) => unknown;
 type CommandOptions = Parameters<ExtensionAPI["registerCommand"]>[1];
@@ -17,7 +22,12 @@ export function createBranch() {
   const add = (entry: NewEntry) => {
     const id = `entry-${++count}`;
     const parentId = entries.at(-1)?.id ?? null;
-    entries.push({ ...entry, id, parentId, timestamp: "2026-01-01T00:00:00.000Z" });
+    entries.push({
+      ...entry,
+      id,
+      parentId,
+      timestamp: "2026-01-01T00:00:00.000Z",
+    });
     return id;
   };
   return {
@@ -25,10 +35,17 @@ export function createBranch() {
     getBranch: () => [...entries],
     add,
     /** Adds a message that the model reads. */
-    addMessage: (message: HiddenMessage) => add({ type: "custom_message", ...message }),
+    addMessage: (message: HiddenMessage) =>
+      add({ type: "custom_message", ...message }),
     /** Adds a compaction. It keeps no entry, unless `fields` name one. */
     addCompaction: (fields: Partial<CompactionEntry> = {}) =>
-      add({ type: "compaction", summary: "", tokensBefore: 0, firstKeptEntryId: "", ...fields }),
+      add({
+        type: "compaction",
+        summary: "",
+        tokensBefore: 0,
+        firstKeptEntryId: "",
+        ...fields,
+      }),
   };
 }
 
@@ -41,7 +58,12 @@ export function createFakeHost() {
   const branch = createBranch();
   /** The system prompt that the model has. OMP keeps it when a run ends. */
   let currentPrompt: readonly string[] = [];
-  const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+  const logger = {
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+  };
 
   const api: unknown = {
     logger,
@@ -91,7 +113,9 @@ export function createFakeHost() {
     async prompt(systemPrompt = ["You are a coding agent."]) {
       const event = { reason: "prompt", prompt: "hi", systemPrompt };
       const [answer] = await emit("before_agent_start", event);
-      const result = answer as { systemPrompt?: string[]; message?: HiddenMessage } | undefined;
+      const result = answer as
+        | { systemPrompt?: string[]; message?: HiddenMessage }
+        | undefined;
       if (result?.message) branch.addMessage(result.message);
       currentPrompt = result?.systemPrompt ?? systemPrompt;
       return result;

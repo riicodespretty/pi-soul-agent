@@ -1,5 +1,5 @@
-import { Cause } from "effect";
 import type { ExtensionContext } from "@oh-my-pi/pi-coding-agent";
+import { Cause } from "effect";
 
 /** Renders each error of a cause with the stack frames above the first one inside Effect. */
 export function describeCause(cause: Cause.Cause<unknown>): string {
@@ -13,12 +13,13 @@ export function describeCause(cause: Cause.Cause<unknown>): string {
 }
 
 /** Removes the control characters that can command a terminal. Line breaks and tabs stay. */
-export const printableText = (text: string) => text.replace(/(?![\n\t])\p{Cc}/gu, "");
+export const printableText = (text: string) =>
+  text.replace(/(?![\n\t])\p{Cc}/gu, "");
 
 export function notifyUI(
   ctx: ExtensionContext,
   message: string,
-  level?: Parameters<ExtensionContext["ui"]["notify"]>[1],
+  level?: Parameters<ExtensionContext["ui"]["notify"]>[1]
 ): void {
   if (ctx.hasUI) {
     ctx.ui.notify(printableText(message), level ?? "info");

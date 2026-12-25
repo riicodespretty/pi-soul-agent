@@ -1,6 +1,6 @@
-import { MutableRef } from "effect";
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
-import { makeRuntime } from "../../src/runtime";
+import { MutableRef } from "effect";
+
 import {
   registerSoulListCommand,
   registerSoulCommand,
@@ -13,6 +13,7 @@ import {
   registerSessionHandlers,
   registerTurnEndHandler,
 } from "../../src/events";
+import { makeRuntime } from "../../src/runtime";
 import { makeSoulSession } from "../../src/session-soul";
 
 /**

@@ -1,26 +1,34 @@
 import fs from "node:fs";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
-import piSoulAgent from "../.pi/extensions/soul";
-import { SoulSpecLoader } from "../src/loader";
-import { buildSystemPrompt } from "../src/system-prompt";
-import { createFakeHost } from "./fake-host";
-import { createTestRuntime, stubFolders } from "./helpers";
 
-const FIXTURE = path.join(import.meta.dirname, "fixtures/souls/evidence-coder-v2");
-const textOf = (file: string) => fs.readFileSync(path.join(FIXTURE, file), "utf8");
+import { describe, expect, it } from "vitest";
+
+import piSoulAgent from "../.pi/extensions/soul";
+import { createFakeHost } from "./fake-host.test-utils";
+import { createTestRuntime, stubFolders } from "./folders.test-utils";
+import { SoulSpecLoader } from "./loader";
+import { buildSystemPrompt } from "./system-prompt";
+
+const FIXTURE = path.join(
+  import.meta.dirname,
+  "../test/fixtures/souls/evidence-coder-v2"
+);
+const textOf = (file: string) =>
+  fs.readFileSync(path.join(FIXTURE, file), "utf8");
 
 /** Puts the fixture into the first search folder of a new home. */
 const installFixture = () => {
   const at = stubFolders();
-  fs.cpSync(FIXTURE, at("~/.omp/agent/souls/evidence-coder-v2"), { recursive: true });
+  fs.cpSync(FIXTURE, at("~/.omp/agent/souls/evidence-coder-v2"), {
+    recursive: true,
+  });
 };
 
 const loadFixture = async (level: number) => {
   installFixture();
   const { logger, runtime } = createTestRuntime();
   const soul = await runtime.runPromise(
-    SoulSpecLoader.use((loader) => loader.load("evidence-coder", level)),
+    SoulSpecLoader.use((loader) => loader.load("evidence-coder", level))
   );
   return { logger, soul };
 };
@@ -34,17 +42,21 @@ const startWithFixture = async () => {
   return host;
 };
 
-const LEVEL_3_SECTIONS: readonly (readonly [heading: string, file?: string])[] = [
-  ["Personality", "SOUL.md"],
-  ["Identity", "IDENTITY.md"],
-  ["Style Guidelines", "STYLE.md"],
-  ["Agent Behavior", "AGENTS.md"],
-  ["Calibration Examples"],
-  ["Good Outputs", "examples/good-outputs.md"],
-];
+const LEVEL_3_SECTIONS: readonly (readonly [heading: string, file?: string])[] =
+  [
+    ["Personality", "SOUL.md"],
+    ["Identity", "IDENTITY.md"],
+    ["Style Guidelines", "STYLE.md"],
+    ["Agent Behavior", "AGENTS.md"],
+    ["Calibration Examples"],
+    ["Good Outputs", "examples/good-outputs.md"],
+  ];
 const promptOf = (sections: typeof LEVEL_3_SECTIONS) =>
   sections
-    .map(([heading, file]) => `\n\n── ${heading}${file ? `\n\n${textOf(file)}` : ""}`)
+    .map(
+      ([heading, file]) =>
+        `\n\n── ${heading}${file ? `\n\n${textOf(file)}` : ""}`
+    )
     .join("");
 const LEVEL_3_PROMPT = promptOf(LEVEL_3_SECTIONS);
 
@@ -66,7 +78,8 @@ describe("a soul with the shape of bodhisattva-coder 4.0.0", () => {
       name: "evidence-coder",
       displayName: "Evidence Coder",
       version: "2.1.0",
-      description: "A pair programmer who measures first and explains with the numbers.",
+      description:
+        "A pair programmer who measures first and explains with the numbers.",
       author: { name: "pi-soul-agent tests", github: "riicodespretty" },
       license: "MIT",
       tags: ["coding", "measurement"],
@@ -91,14 +104,21 @@ describe("a soul with the shape of bodhisattva-coder 4.0.0", () => {
         avatarAlt: "Evidence Coder",
       },
       examples: { good: "examples/good-outputs.md" },
-      disclosure: { summary: "Runs a benchmark before it names the slow part." },
+      disclosure: {
+        summary: "Runs a benchmark before it names the slow part.",
+      },
       deprecated: false,
       environment: "virtual",
       interactionMode: ["text"],
       safety: {
         laws: [
           { priority: 0, rule: LAWS[0], enforcement: "hard", scope: "all" },
-          { priority: 1, rule: LAWS[1], enforcement: "hard", scope: "operator" },
+          {
+            priority: 1,
+            rule: LAWS[1],
+            enforcement: "hard",
+            scope: "operator",
+          },
           { priority: 2, rule: LAWS[2], enforcement: "soft", scope: "self" },
           { priority: 3, rule: LAWS[3], enforcement: "soft", scope: "all" },
         ],
@@ -110,7 +130,11 @@ describe("a soul with the shape of bodhisattva-coder 4.0.0", () => {
   });
 
   it.each([
-    { level: 1, prompt: "# Evidence Coder\nRuns a benchmark before it names the slow part." },
+    {
+      level: 1,
+      prompt:
+        "# Evidence Coder\nRuns a benchmark before it names the slow part.",
+    },
     { level: 2, prompt: promptOf(LEVEL_3_SECTIONS.slice(0, 2)) },
     { level: 3, prompt: LEVEL_3_PROMPT },
   ])("has the exact prompt of level $level", async ({ level, prompt }) => {
@@ -127,7 +151,8 @@ describe("a soul with the shape of bodhisattva-coder 4.0.0", () => {
 
     expect(result).toEqual({ systemPrompt: ["OMP", LEVEL_3_PROMPT] });
     const prompt = result?.systemPrompt?.at(-1);
-    for (const text of [...LAWS, ...heartbeatLines]) expect(prompt).not.toContain(text);
+    for (const text of [...LAWS, ...heartbeatLines])
+      expect(prompt).not.toContain(text);
   });
 
   it("sends HEARTBEAT.md on the 6th turn, and again on the 6th turn after a compaction", async () => {
@@ -155,7 +180,11 @@ describe("a soul with the shape of bodhisattva-coder 4.0.0", () => {
     await host.emit("session_compact");
     const after = await sendingTurns(6);
 
-    expect({ activation, before, after }).toEqual({ activation: [], before: [6], after: [6] });
+    expect({ activation, before, after }).toEqual({
+      activation: [],
+      before: [6],
+      after: [6],
+    });
     const heartbeat = {
       message: {
         customType: "soul-heartbeat-reminder",
@@ -181,7 +210,7 @@ describe("a soul with the shape of bodhisattva-coder 4.0.0", () => {
         `- Priority 1 (hard, scope: operator): ${LAWS[1]}`,
         `- Priority 2 (soft, scope: self): ${LAWS[2]}`,
         `- Priority 3 (soft, scope: all): ${LAWS[3]}`,
-      ].join("\n"),
+      ].join("\n")
     );
     expect(full).toBe(`${info}\n\n${LEVEL_3_PROMPT}`);
   });

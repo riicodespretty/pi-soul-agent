@@ -25,10 +25,7 @@ Run TypeScript and JavaScript files with `vpx <file>`, for example `vpx ./script
 
 ## Tool Versions
 
-Run `vp toolchain` to show versions and relationships in the active Vite+
-release. Add a tool name to select part of the graph. For example, run
-`vp toolchain vite`. Use `--global` to ignore the local `vite-plus` package. Use
-`vp why <package>` to show the package-manager dependency graph.
+Run `vp toolchain` to show versions and relationships in the active Vite+ release. Add a tool name to select part of the graph. For example, run `vp toolchain vite`. Use `--global` to ignore the local `vite-plus` package. Use `vp why <package>` to show the package-manager dependency graph.
 
 ## Review Checklist
 
@@ -63,8 +60,8 @@ vp install                                        # after each pull
 vp check                                          # format, lint and types; --fix repairs the first two
 bunx tsc --noEmit                                 # types, checked by TypeScript itself
 bun run test                                      # all tests
-bun run test tests/events.test.ts                 # one file
-bun run test --exclude tests/host.test.ts         # without the real OMP sessions, which take the most time
+bun run test src/events.test.ts                 # one file
+bun run test --exclude test/host.test.ts         # without the real OMP sessions, which take the most time
 omp --no-extensions --extension .pi/extensions/soul.ts   # OMP with this checkout and no installed plugin
 ```
 
@@ -74,22 +71,22 @@ omp --no-extensions --extension .pi/extensions/soul.ts   # OMP with this checkou
 
 ## Architecture — module map
 
-| File                       | Role                                                                                                                                      |
-| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `.pi/extensions/soul.ts`   | Entry. OMP calls it once per open session. Makes the runtime and the session state, registers commands and handlers                       |
-| `src/runtime.ts`           | `makeRuntime(logger)`: a `ManagedRuntime` with the two services over Node's file system and path module; type `AppRuntime`                |
-| `src/session-soul.ts`      | `makeSoulSession()`: ALL state of one session — its soul, the pinned prompt block, the heartbeat count — and which message the model gets |
-| `src/events.ts`            | Handlers for `session_start`, `session_switch`, `session_clear`, `session_compact`, `before_agent_start`, `turn_end`. They hold no state  |
-| `src/commands.ts`          | Commands `soul`, `soul-list`, `soul-info`, `soul-heartbeat` (registered without `/` prefix), tab completion, `notifyFailure`              |
-| `src/loader.ts`            | `SoulSpecLoader` service: `list()` finds all souls and cannot fail, `load(name, level)` reads one. No cache                               |
-| `src/persistence.ts`       | `ActiveSoulPersistence` service: saves, loads and clears the default soul in `~/.pi/agent/.active-soul.json`                              |
-| `src/system-prompt.ts`     | pure `buildSystemPrompt(manifest, level = 2)` and `lawLines(manifest)`                                                                    |
-| `src/heartbeat-notice.ts`  | `heartbeatMessage(text)` and the type `HiddenMessage`                                                                                     |
-| `src/types.ts`             | Effect `Schema` — SOURCE OF TRUTH for every soul.json shape                                                                               |
-| `src/errors.ts`            | `ManifestParseError`, `FileSystemError`, `SoulLoadError`; the loader gives out only the last one                                          |
-| `src/services/soul-fs.ts`  | `expandHome`, `parseManifest`, `readJsonFile`, `readSoulFile` (refuses a link that leads out of the soul folder). Only regular files      |
-| `src/logger.ts`            | `loggerLayer(logger)`: Effect logs go to OMP's log file, never to the terminal                                                            |
-| `src/helpers/notify-ui.ts` | `notifyUI`: the only way to show a notice. `printableText`: for soul text that OMP shows in another way. `describeCause`                  |
+| File | Role |
+| --- | --- |
+| `.pi/extensions/soul.ts` | Entry. OMP calls it once per open session. Makes the runtime and the session state, registers commands and handlers |
+| `src/runtime.ts` | `makeRuntime(logger)`: a `ManagedRuntime` with the two services over Node's file system and path module; type `AppRuntime` |
+| `src/session-soul.ts` | `makeSoulSession()`: ALL state of one session — its soul, the pinned prompt block, the heartbeat count — and which message the model gets |
+| `src/events.ts` | Handlers for `session_start`, `session_switch`, `session_clear`, `session_compact`, `before_agent_start`, `turn_end`. They hold no state |
+| `src/commands.ts` | Commands `soul`, `soul-list`, `soul-info`, `soul-heartbeat` (registered without `/` prefix), tab completion, `notifyFailure` |
+| `src/loader.ts` | `SoulSpecLoader` service: `list()` finds all souls and cannot fail, `load(name, level)` reads one. No cache |
+| `src/persistence.ts` | `ActiveSoulPersistence` service: saves, loads and clears the default soul in `~/.pi/agent/.active-soul.json` |
+| `src/system-prompt.ts` | pure `buildSystemPrompt(manifest, level = 2)` and `lawLines(manifest)` |
+| `src/heartbeat-notice.ts` | `heartbeatMessage(text)` and the type `HiddenMessage` |
+| `src/types.ts` | Effect `Schema` — SOURCE OF TRUTH for every soul.json shape |
+| `src/errors.ts` | `ManifestParseError`, `FileSystemError`, `SoulLoadError`; the loader gives out only the last one |
+| `src/services/soul-fs.ts` | `expandHome`, `parseManifest`, `readJsonFile`, `readSoulFile` (refuses a link that leads out of the soul folder). Only regular files |
+| `src/logger.ts` | `loggerLayer(logger)`: Effect logs go to OMP's log file, never to the terminal |
+| `src/helpers/notify-ui.ts` | `notifyUI`: the only way to show a notice. `printableText`: for soul text that OMP shows in another way. `describeCause` |
 
 `docs/architecture/architecture-overview.md` says how they work together.
 
@@ -114,24 +111,60 @@ The Vite+ block above asks for test imports from `vite-plus/test`. This reposito
 
 The tests use the real services on real files. Nothing mocks the file system.
 
-- `stubFolders(files)` in `tests/helpers.ts` maps the home folder and the working folder to new temporary folders that hold only `files`.
-- `createFakeHost()` in `tests/fake-host.ts` is one fake OMP session. It sends events and commands to the extension, and records what the user sees and what the model gets.
-- `tests/compatibility.test.ts` runs a complete soul from `tests/fixtures/` through all levels and commands.
+- `stubFolders(files)` in `src/folders.test-utils.ts` maps the home folder and the working folder to new temporary folders that hold only `files`.
+- `createFakeHost()` in `src/fake-host.test-utils.ts` is one fake OMP session. It sends events and commands to the extension, and records what the user sees and what the model gets.
+- `src/compatibility.test.ts` runs a complete soul from `test/fixtures/` through all levels and commands.
 
 ### Tests in real OMP sessions
 
-`tests/host.test.ts` runs the scenarios of `tests/host/harness.ts` in real OMP sessions with OMP's mock model. Use a scenario for what the fake host cannot show: when a message reaches the model, what a compaction leaves over, and how many calls a run needs.
+`test/host.test.ts` runs the scenarios of `test/host/harness.ts` in real OMP sessions with OMP's mock model. Use a scenario for what the fake host cannot show: when a message reaches the model, what a compaction leaves over, and how many calls a run needs.
 
-To add one, write it into `scenarios` in `tests/host/harness.ts`. TypeScript then asks for its process number in `PROCESS_OF` in `tests/host.test.ts`. The processes run at the same time, so choose the one with the least to do.
+To add one, write it into `scenarios` in `test/host/harness.ts`. TypeScript then asks for its process number in `PROCESS_OF` in `test/host.test.ts`. The processes run at the same time, so choose the one with the least to do.
 
 To run the harness by hand:
 
 ```bash
 bun="$(bun -p process.execPath)"
-HOME="$(mktemp -d)" "$bun" tests/host/harness.ts --scenario "/clear puts the soul of the session into the head"
+HOME="$(mktemp -d)" "$bun" test/host/harness.ts --scenario "/clear puts the soul of the session into the head"
 ```
 
 - It prints one line of JSON for each scenario, with the reason if it failed. Without `--scenario`, it runs all of them.
 - `HOME` must be a new folder in the temporary folder of the system, because the scenarios write to it. The harness refuses any other.
 - The first line finds the real `bun`. The `bun` of Vite+ is a small starter that downloads its runtime again for each new `HOME`.
 - To test another version of the plugin, put the path of its `.pi/extensions/soul.ts` before `--scenario`.
+
+<!-- BEGIN:ultracite-agent-rules -->
+
+# Ultracite
+
+This project lints and formats its code with Ultracite, which runs Oxlint + Oxfmt. The linter enforces the rules, so they aren't listed here. Run it and fix what it reports.
+
+## Commands
+
+- `bunx ultracite fix` formats the code and applies the fixes the linter can make itself.
+- `bunx ultracite check` reports what's left and changes nothing.
+- `bunx ultracite doctor` checks the setup when a command won't run.
+
+`fix` and `check` take file paths, such as `bunx ultracite fix src/app.ts`. Use these commands instead of calling the linter or formatter directly, so the project's config applies.
+
+## After you edit code
+
+1. Run `fix` on the files you changed. Don't format by hand or with another tool.
+2. Change the code to resolve whatever it still reports.
+3. Run `check` on those files before you call the work done.
+
+Leave problems in code you didn't touch, and say that you saw them.
+
+## Fixing what it reports
+
+- Fix the code, not the report. Write it the way the rule asks. Rewording a comment, renaming something or splitting a string until the rule stops matching isn't a fix.
+- Don't add a disable comment, change the lint config, or use `any` or a type assertion to get past a rule, unless you're asked to.
+- When a rule reports a bug, such as a promise nobody awaits, fix the behavior instead of hiding it.
+- If a fix would change what the code does and that may not be wanted, stop and ask. Adding a hook dependency changes when an effect runs, making a lazy `import()` static changes when a module loads, and hoisting a regex with the `g` flag shares its position between calls.
+- If the usual fix doesn't fit, leave the code and say why: a TODO that's still true, a long function that reads clearly from top to bottom, an order the code depends on.
+- Make a clickable `<div>` a `<button>` or a link. Don't give the `<div>` a `role` and a key handler.
+- Break an import cycle by moving the shared code into a module both sides import.
+
+Configuration, presets and upgrades are covered by the `ultracite` skill, if you have it, and by https://www.ultracite.ai/llms.txt.
+
+<!-- END:ultracite-agent-rules -->

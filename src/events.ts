@@ -1,9 +1,15 @@
-import { Effect, Schema as S } from "effect";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
-import { NO_SOULS_FOUND, notifyFailure, scanSouls, type KnownSouls } from "./commands";
+import { Effect, Schema as S } from "effect";
+
+import {
+  NO_SOULS_FOUND,
+  notifyFailure,
+  scanSouls,
+  type KnownSouls,
+} from "./commands";
+import { notifyUI } from "./helpers/notify-ui";
 import type { AppRuntime } from "./runtime";
 import type { SoulSession } from "./session-soul";
-import { notifyUI } from "./helpers/notify-ui";
 
 /**
  * Register the handlers for the start, the change, the clearing and the compaction of a session.
@@ -14,7 +20,7 @@ export function registerSessionHandlers(
   pi: ExtensionAPI,
   runtime: AppRuntime,
   session: SoulSession,
-  knownSouls: KnownSouls,
+  knownSouls: KnownSouls
 ): void {
   const showSoul = (ctx: ExtensionContext) =>
     Effect.gen(function* () {
@@ -25,7 +31,11 @@ export function registerSessionHandlers(
         notifyUI(ctx, `Soul auto-loaded: ${soul.manifest.displayName}`, "info");
       } else if (souls.length > 0) {
         const count = souls.length;
-        notifyUI(ctx, `Souls available (${count}). Use /soul <name> to activate one.`, "info");
+        notifyUI(
+          ctx,
+          `Souls available (${count}). Use /soul <name> to activate one.`,
+          "info"
+        );
       } else {
         notifyUI(ctx, NO_SOULS_FOUND, "info");
       }
@@ -46,8 +56,8 @@ export function registerSessionHandlers(
     runtime.runPromise(
       Effect.map(session.compact(ctx.sessionManager), (message) => {
         if (message) pi.sendMessage(message, { deliverAs: "steer" });
-      }),
-    ),
+      })
+    )
   );
 }
 
@@ -59,7 +69,7 @@ export function registerSessionHandlers(
 export function registerBeforeAgentStartHandler(
   pi: ExtensionAPI,
   runtime: AppRuntime,
-  session: SoulSession,
+  session: SoulSession
 ): void {
   pi.on("before_agent_start", (event, ctx) => {
     if (event.reason === "revive") return undefined;
@@ -68,15 +78,20 @@ export function registerBeforeAgentStartHandler(
       session.startPrompt(ctx.sessionManager).pipe(
         Effect.map(({ head, message }) => {
           if (!head && !message) return undefined;
-          return { systemPrompt: head ? [...event.systemPrompt, head] : undefined, message };
+          return {
+            systemPrompt: head ? [...event.systemPrompt, head] : undefined,
+            message,
+          };
         }),
-        notifyFailure(ctx, "Error injecting soul prompt"),
-      ),
+        notifyFailure(ctx, "Error injecting soul prompt")
+      )
     );
   });
 }
 
-const isInBackground = S.is(S.Struct({ async: S.Struct({ state: S.Literal("running") }) }));
+const isInBackground = S.is(
+  S.Struct({ async: S.Struct({ state: S.Literal("running") }) })
+);
 
 /**
  * Register the `turn_end` event handler.
@@ -85,16 +100,17 @@ const isInBackground = S.is(S.Struct({ async: S.Struct({ state: S.Literal("runni
 export function registerTurnEndHandler(
   pi: ExtensionAPI,
   runtime: AppRuntime,
-  session: SoulSession,
+  session: SoulSession
 ): void {
   pi.on("turn_end", ({ message, toolResults }, ctx) => {
-    const isAnswer = message.role !== "assistant" || message.stopReason !== "error";
+    const isAnswer =
+      message.role !== "assistant" || message.stopReason !== "error";
     const runGoesOn =
       isAnswer &&
       toolResults.length > 0 &&
       toolResults.every(
         ({ toolName, isError, details }) =>
-          !isError && !isInBackground(details) && toolName !== "yield",
+          !isError && !isInBackground(details) && toolName !== "yield"
       );
     const turn = { isAnswer, runGoesOn, systemPrompt: ctx.getSystemPrompt() };
 
@@ -102,7 +118,7 @@ export function registerTurnEndHandler(
       // NOTE: OMP does not wait for this handler, and a late message starts one more model call.
       Effect.map(session.endTurn(turn, ctx.sessionManager), (next) => {
         if (next) pi.sendMessage(next, { deliverAs: "aside" });
-      }),
+      })
     );
   });
 }

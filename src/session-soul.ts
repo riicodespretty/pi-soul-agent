@@ -1,6 +1,7 @@
+import type { SessionEntry } from "@oh-my-pi/pi-coding-agent";
 import { Deferred, Effect, Option, Schema as S } from "effect";
 import type { Path } from "effect/Path";
-import type { SessionEntry } from "@oh-my-pi/pi-coding-agent";
+
 import { FileSystemError, type SoulLoadError } from "./errors";
 import { heartbeatMessage, type HiddenMessage } from "./heartbeat-notice";
 import { SoulSpecLoader, type LoadedSoul } from "./loader";
@@ -17,7 +18,11 @@ export interface SessionSoul extends LoadedSoul {
 }
 
 type SoulError = FileSystemError | SoulLoadError;
-type SoulEffect<A> = Effect.Effect<A, SoulError, ActiveSoulPersistence | SoulSpecLoader | Path>;
+type SoulEffect<A> = Effect.Effect<
+  A,
+  SoulError,
+  ActiveSoulPersistence | SoulSpecLoader | Path
+>;
 
 /** The part of OMP's session manager that shows what the model has read. */
 export interface SessionHistory {
@@ -45,9 +50,14 @@ export interface SoulSession {
   /** Sets the heartbeat mode of the soul, also in the saved default. Fails without a soul. */
   setHeartbeatMode(mode: HeartbeatMode): SoulEffect<SessionSoul>;
   /** Returns the last block of the system prompt and the message that goes with the prompt. */
-  startPrompt(history: SessionHistory): SoulEffect<{ head?: string; message?: HiddenMessage }>;
+  startPrompt(
+    history: SessionHistory
+  ): SoulEffect<{ head?: string; message?: HiddenMessage }>;
   /** Counts the turn. Returns the message for the next call of the run. */
-  endTurn(turn: Turn, history: SessionHistory): Effect.Effect<HiddenMessage | undefined>;
+  endTurn(
+    turn: Turn,
+    history: SessionHistory
+  ): Effect.Effect<HiddenMessage | undefined>;
   /** Restarts the heartbeats. Returns the message for the call that OMP is about to repeat. */
   compact(history: SessionHistory): Effect.Effect<HiddenMessage | undefined>;
   /** Begins a new conversation with the same soul. */
@@ -119,18 +129,24 @@ const isSoulDetails = S.is(S.Struct({ prompt: S.String }));
 
 /** The index of the first entry that OMP still sends to the model word for word. */
 function firstReadableIndex(branch: readonly SessionEntry[]): number {
-  const start = branch.findLastIndex(({ type }) => type === "reset_boundary") + 1;
-  const compactionAt = branch.findLastIndex(({ type }) => type === "compaction");
+  const start =
+    branch.findLastIndex(({ type }) => type === "reset_boundary") + 1;
+  const compactionAt = branch.findLastIndex(
+    ({ type }) => type === "compaction"
+  );
   const compaction = branch[compactionAt];
   if (compactionAt < start || compaction.type !== "compaction") return start;
 
-  const { firstKeptEntryId, providerReplayThroughEntryId, preserveData } = compaction;
+  const { firstKeptEntryId, providerReplayThroughEntryId, preserveData } =
+    compaction;
   // NOTE: the compaction of OpenAI replaces the kept entries too.
   if (!preserveData?.openaiRemoteCompaction) {
     const keptAt = branch.findIndex(({ id }) => id === firstKeptEntryId);
     if (keptAt >= 0) return keptAt;
   }
-  const replacedAt = branch.findIndex(({ id }) => id === providerReplayThroughEntryId);
+  const replacedAt = branch.findIndex(
+    ({ id }) => id === providerReplayThroughEntryId
+  );
   return replacedAt < 0 ? compactionAt : replacedAt + 1;
 }
 
@@ -138,7 +154,7 @@ function firstReadableIndex(branch: readonly SessionEntry[]): number {
 function isLastRead(
   prompt: string | undefined,
   head: Conversation["head"],
-  branch: readonly SessionEntry[],
+  branch: readonly SessionEntry[]
 ): boolean {
   const first = firstReadableIndex(branch);
   for (let index = branch.length - 1; index >= first; index--) {
@@ -147,7 +163,9 @@ function isLastRead(
     if (entry.customType === "soulspec-clear") return !prompt;
     if (entry.customType !== "soulspec") continue;
     const { details, shakeRewriteAt } = entry;
-    return !shakeRewriteAt && isSoulDetails(details) && details.prompt === prompt;
+    return (
+      !shakeRewriteAt && isSoulDetails(details) && details.prompt === prompt
+    );
   }
   return head.prompt === prompt;
 }
@@ -156,7 +174,7 @@ function isLastRead(
 function changeMessage(
   { head, queued }: Conversation,
   soul: SessionSoul | undefined,
-  history: SessionHistory,
+  history: SessionHistory
 ): HiddenMessage | undefined {
   const isKnown = queued
     ? queued.prompt === soul?.prompt
@@ -169,7 +187,7 @@ function changeMessage(
 function takeBeat(
   conversation: Conversation,
   soul: SessionSoul | undefined,
-  next: "none" | "offered",
+  next: "none" | "offered"
 ): HiddenMessage | undefined {
   const heartbeatContent = soul?.manifest.heartbeatContent;
   if (conversation.beat === "none" || !heartbeatContent) return undefined;
@@ -184,16 +202,18 @@ const loadSoul = (name: string, level: number, heartbeatMode: HeartbeatMode) =>
       level,
       heartbeatMode,
       prompt: buildSystemPrompt(soul.manifest, level),
-    })),
+    }))
   );
 
-const loadSavedSoul: SoulEffect<SessionSoul | undefined> = Effect.gen(function* () {
-  const persistence = yield* ActiveSoulPersistence;
-  const saved = yield* persistence.load();
-  if (Option.isNone(saved)) return undefined;
-  const { soul, level, heartbeatMode } = saved.value;
-  return yield* loadSoul(soul, level, heartbeatMode);
-});
+const loadSavedSoul: SoulEffect<SessionSoul | undefined> = Effect.gen(
+  function* () {
+    const persistence = yield* ActiveSoulPersistence;
+    const saved = yield* persistence.load();
+    if (Option.isNone(saved)) return undefined;
+    const { soul, level, heartbeatMode } = saved.value;
+    return yield* loadSoul(soul, level, heartbeatMode);
+  }
+);
 
 /** Makes the state of one session. Each extension instance needs its own. */
 export function makeSoulSession(): SoulSession {
@@ -211,10 +231,10 @@ export function makeSoulSession(): SoulSession {
       Effect.onError(() =>
         Effect.sync(() => {
           if (soulRead === read) soulRead = undefined;
-        }),
+        })
       ),
       Deferred.into(read),
-      Effect.andThen(Deferred.await(read)),
+      Effect.andThen(Deferred.await(read))
     );
   });
 
@@ -229,48 +249,56 @@ export function makeSoulSession(): SoulSession {
 
   const saveAndChange = (soul: SessionSoul) =>
     ActiveSoulPersistence.use((persistence) =>
-      persistence.save(soul.key, soul.level, soul.heartbeatMode),
+      persistence.save(soul.key, soul.level, soul.heartbeatMode)
     ).pipe(
       Effect.map(() => {
         change(soul);
         return soul;
-      }),
+      })
     );
 
   /** Finds a message with the soul. Without a successful read there is none, and this reads no file. */
   const withKnownSoul = (
-    use: (soul: SessionSoul | undefined) => HiddenMessage | undefined,
+    use: (soul: SessionSoul | undefined) => HiddenMessage | undefined
   ): Effect.Effect<HiddenMessage | undefined> =>
     Effect.suspend(() =>
       soulRead
         ? Deferred.await(soulRead).pipe(
             Effect.map(use),
-            Effect.orElseSucceed(() => undefined),
+            Effect.orElseSucceed(() => undefined)
           )
-        : Effect.succeed(undefined),
+        : Effect.succeed(undefined)
     );
 
   return {
     current,
-    activate: (name, level) => Effect.flatMap(loadSoul(name, level, "lite"), saveAndChange),
-    deactivate: ActiveSoulPersistence.use((persistence) => persistence.clear()).pipe(
-      Effect.map(() => change(undefined)),
-    ),
+    activate: (name, level) =>
+      Effect.flatMap(loadSoul(name, level, "lite"), saveAndChange),
+    deactivate: ActiveSoulPersistence.use((persistence) =>
+      persistence.clear()
+    ).pipe(Effect.map(() => change(undefined))),
     setHeartbeatMode: (heartbeatMode) =>
       Effect.flatMap(current, (soul) =>
         soul
           ? saveAndChange({ ...soul, heartbeatMode })
-          : Effect.fail(new FileSystemError({ message: "Failed to update heartbeat mode" })),
+          : Effect.fail(
+              new FileSystemError({
+                message: "Failed to update heartbeat mode",
+              })
+            )
       ),
 
     startPrompt(history) {
       const target = conversation;
       return Effect.map(current, (soul) => {
         target.awaitsAnswer = true;
-        if (target.head.isFree) target.head = { prompt: soul?.prompt, isFree: false };
+        if (target.head.isFree)
+          target.head = { prompt: soul?.prompt, isFree: false };
         return {
           head: target.head.prompt,
-          message: changeMessage(target, soul, history) ?? takeBeat(target, soul, "offered"),
+          message:
+            changeMessage(target, soul, history) ??
+            takeBeat(target, soul, "offered"),
         };
       });
     },
@@ -281,7 +309,8 @@ export function makeSoulSession(): SoulSession {
         const turns = ++target.turns;
         target.queued = undefined;
         const head = target.head.prompt;
-        const hasHead = head && systemPrompt.some((block) => block.includes(head));
+        const hasHead =
+          head && systemPrompt.some((block) => block.includes(head));
         target.head = { prompt: hasHead ? head : undefined, isFree: false };
         if (isAnswer) target.awaitsAnswer = false;
         if (target.beat === "offered") target.beat = "none";
@@ -303,9 +332,15 @@ export function makeSoulSession(): SoulSession {
         return withKnownSoul((soul) => {
           if (!target.awaitsAnswer) return undefined;
           const branch = history.getBranch();
-          const compactionAt = branch.findLastIndex(({ type }) => type === "compaction");
+          const compactionAt = branch.findLastIndex(
+            ({ type }) => type === "compaction"
+          );
           // NOTE: a message that was not in the history before still goes with the prompt.
-          const hadRead = isLastRead(soul?.prompt, target.head, branch.slice(0, compactionAt));
+          const hadRead = isLastRead(
+            soul?.prompt,
+            target.head,
+            branch.slice(0, compactionAt)
+          );
           return hadRead ? changeMessage(target, soul, history) : undefined;
         });
       }),

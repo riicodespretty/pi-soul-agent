@@ -1,15 +1,21 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+
+import { layer as NodeFileSystemLayer } from "@effect/platform-node/NodeFileSystem";
+import { layer as NodePathLayer } from "@effect/platform-node/NodePath";
 import { describe, it, expect } from "@effect/vitest";
 import { Effect, Layer } from "effect";
 import { FileSystem } from "effect/FileSystem";
 import type { Path } from "effect/Path";
-import { layer as NodeFileSystemLayer } from "@effect/platform-node/NodeFileSystem";
-import { layer as NodePathLayer } from "@effect/platform-node/NodePath";
-import { SoulSpecLoader, type LoadedSoul } from "../../src/loader";
-import { SoulLoadError } from "../../src/errors";
-import { createTestRuntime, manifestWith, stubFolders } from "../helpers";
+
+import { SoulLoadError } from "./errors";
+import {
+  createTestRuntime,
+  manifestWith,
+  stubFolders,
+} from "./folders.test-utils";
+import { SoulSpecLoader, type LoadedSoul } from "./loader";
 
 const SEARCH_FOLDERS = [
   "~/.omp/agent/souls",
@@ -29,18 +35,25 @@ const openLoader = (files: Record<string, string> = {}) => {
   return {
     at,
     warnings: logger.warn.mock.calls,
-    list: () => runtime.runPromise(SoulSpecLoader.use((loader) => loader.list())),
+    list: () =>
+      runtime.runPromise(SoulSpecLoader.use((loader) => loader.list())),
     load: (name: string, level = 1) =>
-      runtime.runPromise(SoulSpecLoader.use((loader) => loader.load(name, level))),
+      runtime.runPromise(
+        SoulSpecLoader.use((loader) => loader.load(name, level))
+      ),
     loadError: (name: string, level = 1) =>
-      runtime.runPromise(Effect.flip(SoulSpecLoader.use((loader) => loader.load(name, level)))),
+      runtime.runPromise(
+        Effect.flip(SoulSpecLoader.use((loader) => loader.load(name, level)))
+      ),
   };
 };
 
 const keysOf = (souls: readonly LoadedSoul[]) => souls.map(({ key }) => key);
 
 const textsOf = ({ manifest }: LoadedSoul) =>
-  Object.fromEntries(Object.entries(manifest).filter(([field]) => field.endsWith("Content")));
+  Object.fromEntries(
+    Object.entries(manifest).filter(([field]) => field.endsWith("Content"))
+  );
 
 /** The real file system. `paths` receives the path of every call. */
 const recordingFileSystem = (paths: string[]) =>
@@ -60,21 +73,21 @@ const recordingFileSystem = (paths: string[]) =>
               },
             });
           },
-        }),
-    ),
+        })
+    )
   ).pipe(Layer.provide(NodeFileSystemLayer));
 
 /** The result of `use`, and the path of every file system call that it makes. */
 const recordCalls = async <A, E>(
-  use: (loader: SoulSpecLoader["Service"]) => Effect.Effect<A, E, Path>,
+  use: (loader: SoulSpecLoader["Service"]) => Effect.Effect<A, E, Path>
 ) => {
   const paths: string[] = [];
   const result = await Effect.runPromise(
     SoulSpecLoader.use(use).pipe(
       Effect.provide(SoulSpecLoader.layer),
       Effect.provide(recordingFileSystem(paths)),
-      Effect.provide(NodePathLayer),
-    ),
+      Effect.provide(NodePathLayer)
+    )
   );
   return { paths, result };
 };
@@ -86,7 +99,7 @@ const reversedFileSystem = Layer.effect(
     ...files,
     readDirectory: (folder: string) =>
       Effect.map(files.readDirectory(folder), (names) => names.toReversed()),
-  })),
+  }))
 ).pipe(Layer.provide(NodeFileSystemLayer));
 
 describe("SoulSpecLoader.list", () => {
@@ -105,7 +118,10 @@ describe("SoulSpecLoader.list", () => {
         key: "alpha",
         path: at("~/.openclaw/souls/clawsouls/alpha"),
       }),
-      expect.objectContaining({ key: "beta", path: at("~/.openclaw/souls/clawsouls/beta") }),
+      expect.objectContaining({
+        key: "beta",
+        path: at("~/.openclaw/souls/clawsouls/beta"),
+      }),
     ]);
     expect(warnings).toEqual([]);
   });
@@ -163,13 +179,15 @@ describe("SoulSpecLoader.list", () => {
   it("lists a folder by the key that loads it, when an earlier folder has taken its first key", async () => {
     const { list, load } = openLoader({
       "~/.pi/agent/souls/zen/soul.json": '{ "displayName": "Pi" }',
-      "~/.openclaw/souls/clawsouls/zen/soul.json": '{ "displayName": "OpenClaw" }',
+      "~/.openclaw/souls/clawsouls/zen/soul.json":
+        '{ "displayName": "OpenClaw" }',
     });
 
     const souls = await list();
 
     expect(keysOf(souls)).toEqual(["zen", "clawsouls/zen"]);
-    for (const { key, manifest } of souls) expect((await load(key)).manifest).toEqual(manifest);
+    for (const { key, manifest } of souls)
+      expect((await load(key)).manifest).toEqual(manifest);
   });
 
   it("logs and skips each broken soul once", async () => {
@@ -193,10 +211,12 @@ describe("SoulSpecLoader.list", () => {
       "~/.pi/agent/souls/manifest-is-a-folder/soul.json/file": "",
       "~/.pi/agent/souls/zen/soul.json": "{}",
       ...Object.fromEntries(
-        ["", "null", "42", "[]", '"text"', '{ "files": 1 }'].map((manifest, index) => [
-          `~/.pi/agent/souls/odd-${index}/soul.json`,
-          manifest,
-        ]),
+        ["", "null", "42", "[]", '"text"', '{ "files": 1 }'].map(
+          (manifest, index) => [
+            `~/.pi/agent/souls/odd-${index}/soul.json`,
+            manifest,
+          ]
+        )
       ),
       "souls/last/soul.json": "{}",
     });
@@ -217,7 +237,10 @@ describe("SoulSpecLoader.list", () => {
 
     expect(keysOf(await list())).toEqual(["zen"]);
     expect(warnings).toEqual([
-      [`[loader] Failed to read ${at("~/.pi/agent/souls/piped")}/soul.json: BadResource`, {}],
+      [
+        `[loader] Failed to read ${at("~/.pi/agent/souls/piped")}/soul.json: BadResource`,
+        {},
+      ],
     ]);
   });
 
@@ -233,8 +256,8 @@ describe("SoulSpecLoader.list", () => {
       SoulSpecLoader.use((loader) => loader.list()).pipe(
         Effect.provide(SoulSpecLoader.layer),
         Effect.provide(reversedFileSystem),
-        Effect.provide(NodePathLayer),
-      ),
+        Effect.provide(NodePathLayer)
+      )
     );
 
     expect(keysOf(souls)).toEqual(["alpha", "owner/one", "owner/two", "zen"]);
@@ -248,8 +271,8 @@ describe("SoulSpecLoader.load", () => {
         SEARCH_FOLDERS.map((folder) => [
           `${folder}/zen/soul.json`,
           JSON.stringify({ displayName: folder }),
-        ]),
-      ),
+        ])
+      )
     );
 
     for (const folder of SEARCH_FOLDERS) {
@@ -277,7 +300,10 @@ describe("SoulSpecLoader.load", () => {
     expect(await load("zen", 2)).toEqual({
       key: "zen",
       path: at("~/.pi/agent/souls/zen"),
-      manifest: expect.objectContaining({ displayName: "Zen", soulContent: "Breathe." }),
+      manifest: expect.objectContaining({
+        displayName: "Zen",
+        soulContent: "Breathe.",
+      }),
     });
   });
 
@@ -314,32 +340,54 @@ describe("SoulSpecLoader.load", () => {
   });
 
   it("finds a soul by each of its keys", async () => {
-    const { load } = openLoader({ "~/.openclaw/souls/clawsouls/zen/soul.json": "{}" });
+    const { load } = openLoader({
+      "~/.openclaw/souls/clawsouls/zen/soul.json": "{}",
+    });
 
     expect((await load("zen")).key).toBe("zen");
     expect((await load("clawsouls/zen")).key).toBe("clawsouls/zen");
   });
 
   it.each([
-    { folder: "~/.pi/agent/souls/zen", manifest: { name: "zen" }, saved: "zen" },
-    { folder: "~/.openclaw/souls/clawsouls/zen-v2", manifest: { name: "zen" }, saved: "zen" },
-    { folder: ".pi/souls/Zen", manifest: { name: "zen master" }, saved: "zen master" },
-  ])("finds the soul in $folder by the name $saved that 1.2.1 saved", async (soul) => {
-    const { at, load } = openLoader({
-      [`${soul.folder}/soul.json`]: JSON.stringify({ ...soul.manifest, displayName: "Zen" }),
-    });
+    {
+      folder: "~/.pi/agent/souls/zen",
+      manifest: { name: "zen" },
+      saved: "zen",
+    },
+    {
+      folder: "~/.openclaw/souls/clawsouls/zen-v2",
+      manifest: { name: "zen" },
+      saved: "zen",
+    },
+    {
+      folder: ".pi/souls/Zen",
+      manifest: { name: "zen master" },
+      saved: "zen master",
+    },
+  ])(
+    "finds the soul in $folder by the name $saved that 1.2.1 saved",
+    async (soul) => {
+      const { at, load } = openLoader({
+        [`${soul.folder}/soul.json`]: JSON.stringify({
+          ...soul.manifest,
+          displayName: "Zen",
+        }),
+      });
 
-    const found = await load(soul.saved);
+      const found = await load(soul.saved);
 
-    expect(path.resolve(found.path)).toBe(at(soul.folder));
-    expect(found.manifest.displayName).toBe("Zen");
-  });
+      expect(path.resolve(found.path)).toBe(at(soul.folder));
+      expect(found.manifest.displayName).toBe("Zen");
+    }
+  );
 
   it("finds a soul without a manifest name only by its folder name", async () => {
     const { load, loadError } = openLoader({ "souls/zen/soul.json": "{}" });
 
     expect((await load("zen")).key).toBe("zen");
-    expect((await loadError("unknown")).message).toBe('Soul "unknown" not found');
+    expect((await loadError("unknown")).message).toBe(
+      'Soul "unknown" not found'
+    );
   });
 
   it("reads only in the search folders, also when the name is a path", async () => {
@@ -353,32 +401,52 @@ describe("SoulSpecLoader.load", () => {
       Effect.gen(function* () {
         yield* loader.list();
         const names = ["../../outside", at("~/.pi/outside"), "zen/../zen", "."];
-        return yield* Effect.forEach(names, (name) => Effect.flip(loader.load(name, 2)));
-      }),
+        return yield* Effect.forEach(names, (name) =>
+          Effect.flip(loader.load(name, 2))
+        );
+      })
     );
 
-    for (const { message } of errors) expect(message).toMatch(/^Soul ".+" not found$/);
+    for (const { message } of errors)
+      expect(message).toMatch(/^Soul ".+" not found$/);
     expect(paths).toContain(at("~/.pi/agent/souls/zen/soul.json"));
     const allowed = SEARCH_FOLDERS.map(at);
     expect(
-      paths.filter((file) => !allowed.some((folder) => `${file}/`.startsWith(`${folder}/`))),
+      paths.filter(
+        (file) => !allowed.some((folder) => `${file}/`.startsWith(`${folder}/`))
+      )
     ).toEqual([]);
   });
 
   it.each([
     { fault: "broken JSON", manifest: "{ not json", reason: /JSON/ },
     { fault: "no JSON at all", manifest: "", reason: /JSON/ },
-    { fault: "a list as its manifest", manifest: "[]", reason: /Expected object/ },
-    { fault: "an invalid field", manifest: '{ "specVersion": 5 }', reason: /"specVersion"/ },
-  ])("names the file and the reason for a soul with $fault", async ({ manifest, reason }) => {
-    const { at, loadError } = openLoader({ "~/.pi/agent/souls/broken/soul.json": manifest });
+    {
+      fault: "a list as its manifest",
+      manifest: "[]",
+      reason: /Expected object/,
+    },
+    {
+      fault: "an invalid field",
+      manifest: '{ "specVersion": 5 }',
+      reason: /"specVersion"/,
+    },
+  ])(
+    "names the file and the reason for a soul with $fault",
+    async ({ manifest, reason }) => {
+      const { at, loadError } = openLoader({
+        "~/.pi/agent/souls/broken/soul.json": manifest,
+      });
 
-    const error = await loadError("broken");
+      const error = await loadError("broken");
 
-    expect(error).toBeInstanceOf(SoulLoadError);
-    expect(error.message).toContain(`${at("~/.pi/agent/souls/broken/soul.json")}: `);
-    expect(error.message).toMatch(reason);
-  });
+      expect(error).toBeInstanceOf(SoulLoadError);
+      expect(error.message).toContain(
+        `${at("~/.pi/agent/souls/broken/soul.json")}: `
+      );
+      expect(error.message).toMatch(reason);
+    }
+  );
 
   it("names the file and the reason for a file that it cannot read", async () => {
     const { at, loadError } = openLoader({
@@ -392,31 +460,39 @@ describe("SoulSpecLoader.load", () => {
     const message = async (name: string) => (await loadError(name, 2)).message;
 
     expect(await message("folder")).toBe(
-      `Failed to read ${at("~/.pi/agent/souls/folder/soul.json")}: BadResource`,
+      `Failed to read ${at("~/.pi/agent/souls/folder/soul.json")}: BadResource`
     );
     expect(await message("looped")).toBe(
-      `Failed to read ${at("~/.pi/agent/souls/looped/soul.json")}: BadResource`,
+      `Failed to read ${at("~/.pi/agent/souls/looped/soul.json")}: BadResource`
     );
     expect(await message("hollow")).toBe(
-      `Failed to read ${at("~/.pi/agent/souls/hollow/SOUL.md")}: NotFound`,
+      `Failed to read ${at("~/.pi/agent/souls/hollow/SOUL.md")}: NotFound`
     );
     expect(await message("dangling")).toBe(
-      `Failed to read ${at("~/.pi/agent/souls/dangling/soul.json")}: NotFound`,
+      `Failed to read ${at("~/.pi/agent/souls/dangling/soul.json")}: NotFound`
     );
   });
 
   it("names the invalid field for a soul that it finds by its manifest name", async () => {
     const { loadError } = openLoader({
-      "~/.pi/agent/souls/coder-v2/soul.json": '{ "name": "coder", "specVersion": 5 }',
+      "~/.pi/agent/souls/coder-v2/soul.json":
+        '{ "name": "coder", "specVersion": 5 }',
     });
 
-    expect((await loadError("coder")).message).toMatch(/\/coder-v2\/soul\.json: [^]*specVersion/);
+    expect((await loadError("coder")).message).toMatch(
+      /\/coder-v2\/soul\.json: [^]*specVersion/
+    );
   });
 
   it("loads a soul without the odd values of its manifest, and logs each of them", async () => {
     const { list, load, warnings } = openLoader({
       "souls/zen/soul.json": JSON.stringify({
-        safety: { laws: [{ priority: 1, rule: "Be kind", scope: "user" }, { priority: 0 }] },
+        safety: {
+          laws: [
+            { priority: 1, rule: "Be kind", scope: "user" },
+            { priority: 0 },
+          ],
+        },
         registry: "listed",
       }),
     });
@@ -424,7 +500,9 @@ describe("SoulSpecLoader.load", () => {
     const { manifest } = await load("zen");
 
     expect(manifest.safety).toEqual({
-      laws: [{ priority: 1, rule: "Be kind", enforcement: "hard", scope: "all" }],
+      laws: [
+        { priority: 1, rule: "Be kind", enforcement: "hard", scope: "all" },
+      ],
     });
     expect(manifest).not.toHaveProperty("registry");
     const context = { file: "./souls/zen/soul.json" };
@@ -445,8 +523,12 @@ describe("SoulSpecLoader.load", () => {
     fs.symlinkSync(at("~/nowhere"), at("~/.pi/agent/souls/dangling"));
 
     expect(await list()).toEqual([]);
-    expect((await loadError("json")).message).toContain(at("~/.pi/agent/souls/json/soul.json"));
-    expect((await loadError("dangling")).message).toContain(at("~/.pi/agent/souls/dangling"));
+    expect((await loadError("json")).message).toContain(
+      at("~/.pi/agent/souls/json/soul.json")
+    );
+    expect((await loadError("dangling")).message).toContain(
+      at("~/.pi/agent/souls/dangling")
+    );
   });
 
   it("reads the texts of the level, and reads them again each time", async () => {
@@ -475,14 +557,19 @@ describe("SoulSpecLoader.load", () => {
         examples: { good: "good.md", bad: "bad.md" },
       }),
       ...Object.fromEntries(
-        Object.values(texts).map((file) => [`~/.pi/agent/souls/zen/${file}`, `1 ${file}`]),
+        Object.values(texts).map((file) => [
+          `~/.pi/agent/souls/zen/${file}`,
+          `1 ${file}`,
+        ])
       ),
     });
     const textsAt = async (level: number) => textsOf(await load("zen", level));
     const { soulContent, identityContent, rulesContent } = texts;
 
     expect(await textsAt(3)).toEqual(
-      Object.fromEntries(Object.entries(texts).map(([field, file]) => [field, `1 ${file}`])),
+      Object.fromEntries(
+        Object.entries(texts).map(([field, file]) => [field, `1 ${file}`])
+      )
     );
     expect(await textsAt(1)).toEqual({});
     fs.writeFileSync(at("~/.pi/agent/souls/zen/SOUL.md"), "2 SOUL.md");
@@ -531,7 +618,11 @@ describe("the files of a soul", () => {
     fs.writeFileSync(at(`${ZEN}/AGENTS.md`), "Sit.");
     fs.writeFileSync(at(`${ZEN}/HEARTBEAT.md`), "Bell.");
     fs.writeFileSync(at(`${ZEN}/RULES.md`), "No noise.");
-    const persona = { soulContent: "Breathe.", identityContent: "Zen.", rulesContent: "No noise." };
+    const persona = {
+      soulContent: "Breathe.",
+      identityContent: "Zen.",
+      rulesContent: "No noise.",
+    };
 
     expect(textsOf(await load("zen", 1))).toEqual({});
     expect(textsOf(await load("zen", 2))).toEqual(persona);
@@ -560,7 +651,7 @@ describe("the files of a soul", () => {
         ["soul", "identity", "rules", "agents", "style"].flatMap((name) => [
           [`${ZEN}/my/${name}.md`, `my ${name}`],
           [`${ZEN}/${name.toUpperCase()}.md`, `standard ${name}`],
-        ]),
+        ])
       ),
       [`${ZEN}/HEARTBEAT.md`]: "standard heartbeat",
     });
@@ -585,32 +676,35 @@ describe("the files of a soul", () => {
 
       expect((await load("zen", level - 1)).key).toBe("zen");
       expect((await loadError("zen", level)).message).toBe(
-        `Failed to read ${at(ZEN)}/missing.md: NotFound`,
+        `Failed to read ${at(ZEN)}/missing.md: NotFound`
       );
-    },
+    }
   );
 
-  it.each(["persona", "pack"])("must hold a SOUL.md for levels 2 and 3 of a %s", async (type) => {
-    const { at, load, loadError } = openLoader({
-      [`${ZEN}/soul.json`]: JSON.stringify({ type }),
-      [`${ZEN}/IDENTITY.md`]: "Zen.",
-    });
-
-    expect((await load("zen", 1)).manifest.type).toBe(type);
-    for (const level of [2, 3]) {
-      expect((await loadError("zen", level)).message).toBe(
-        `Failed to read ${at(ZEN)}/SOUL.md: NotFound`,
-      );
-    }
-
-    fs.writeFileSync(at(`${ZEN}/SOUL.md`), "Breathe.");
-    for (const level of [2, 3]) {
-      expect(textsOf(await load("zen", level))).toEqual({
-        soulContent: "Breathe.",
-        identityContent: "Zen.",
+  it.each(["persona", "pack"])(
+    "must hold a SOUL.md for levels 2 and 3 of a %s",
+    async (type) => {
+      const { at, load, loadError } = openLoader({
+        [`${ZEN}/soul.json`]: JSON.stringify({ type }),
+        [`${ZEN}/IDENTITY.md`]: "Zen.",
       });
+
+      expect((await load("zen", 1)).manifest.type).toBe(type);
+      for (const level of [2, 3]) {
+        expect((await loadError("zen", level)).message).toBe(
+          `Failed to read ${at(ZEN)}/SOUL.md: NotFound`
+        );
+      }
+
+      fs.writeFileSync(at(`${ZEN}/SOUL.md`), "Breathe.");
+      for (const level of [2, 3]) {
+        expect(textsOf(await load("zen", level))).toEqual({
+          soulContent: "Breathe.",
+          identityContent: "Zen.",
+        });
+      }
     }
-  });
+  );
 
   it("make the soul invalid, when the manifest names one outside of the folder", async () => {
     const { list, loadError, warnings } = openLoader({
@@ -619,7 +713,7 @@ describe("the files of a soul", () => {
     });
 
     expect((await loadError("zen")).message).toMatch(
-      /\/zen\/soul\.json: .*\["files"\]\["soul"\]$/s,
+      /\/zen\/soul\.json: .*\["files"\]\["soul"\]$/s
     );
     expect(await list()).toEqual([]);
     expect(warnings).toHaveLength(1);
@@ -628,28 +722,41 @@ describe("the files of a soul", () => {
   it.each(NEEDED_TEXTS)(
     "are not read through a link that leads out of the folder, in $place",
     async ({ place, level }) => {
-      const at = stubFolders({ [`${ZEN}/SOUL.md`]: "Breathe.", "~/private/secret.md": "secret" });
+      const at = stubFolders({
+        [`${ZEN}/SOUL.md`]: "Breathe.",
+        "~/private/secret.md": "secret",
+      });
       fs.symlinkSync(at("~/private/secret.md"), at(`${ZEN}/absolute.md`));
       fs.symlinkSync("../../../../private/secret.md", at(`${ZEN}/relative.md`));
       fs.symlinkSync("relative.md", at(`${ZEN}/chain.md`));
       fs.symlinkSync(at("~/private"), at(`${ZEN}/docs`));
 
-      for (const file of ["absolute.md", "relative.md", "chain.md", "docs/secret.md"]) {
-        fs.writeFileSync(at(`${ZEN}/soul.json`), JSON.stringify(manifestWith(place, file)));
+      for (const file of [
+        "absolute.md",
+        "relative.md",
+        "chain.md",
+        "docs/secret.md",
+      ]) {
+        fs.writeFileSync(
+          at(`${ZEN}/soul.json`),
+          JSON.stringify(manifestWith(place, file))
+        );
 
         const { paths, result } = await recordCalls((loader) =>
           loader
             .load("zen", level - 1)
-            .pipe(Effect.andThen(Effect.flip(loader.load("zen", level)))),
+            .pipe(Effect.andThen(Effect.flip(loader.load("zen", level))))
         );
 
         expect(result.message).toBe(
-          `Failed to read ${at(ZEN)}/${file}: a link leads out of the soul folder`,
+          `Failed to read ${at(ZEN)}/${file}: a link leads out of the soul folder`
         );
         expect(paths).toContain(at(`${ZEN}/${file}`));
-        expect(paths.filter((called) => called.startsWith(at("~/private")))).toEqual([]);
+        expect(
+          paths.filter((called) => called.startsWith(at("~/private")))
+        ).toEqual([]);
       }
-    },
+    }
   );
 
   it("are not read from a neighbour, although its name starts with that of the soul", async () => {
@@ -660,7 +767,7 @@ describe("the files of a soul", () => {
     fs.symlinkSync("../zen-private/secret.md", at(`${ZEN}/SOUL.md`));
 
     expect((await loadError("zen", 2)).message).toBe(
-      `Failed to read ${at(ZEN)}/SOUL.md: a link leads out of the soul folder`,
+      `Failed to read ${at(ZEN)}/SOUL.md: a link leads out of the soul folder`
     );
   });
 
@@ -670,13 +777,15 @@ describe("the files of a soul", () => {
 
     expect((await load("zen", 1)).key).toBe("zen");
     expect((await loadError("zen", 2)).message).toBe(
-      `Failed to read ${at(ZEN)}/SOUL.md: BadResource`,
+      `Failed to read ${at(ZEN)}/SOUL.md: BadResource`
     );
   });
 
   it("may be links that stay in the folder, which may be a link too", async () => {
     const { at, load } = openLoader({
-      "~/dev/zen/soul.json": JSON.stringify({ files: { style: "links/style.md" } }),
+      "~/dev/zen/soul.json": JSON.stringify({
+        files: { style: "links/style.md" },
+      }),
       "~/dev/zen/docs/soul.md": "Breathe.",
       "~/dev/zen/docs/identity.md": "Zen.",
       "~/dev/zen/docs/style.md": "Short.",
@@ -705,7 +814,10 @@ describe("the files of a soul", () => {
 
     expect(textsOf(await load("zen", 3))).toEqual({ soulContent: "Breathe." });
     expect(warnings).toEqual([
-      [`[loader] Failed to read ${at(ZEN)}/RULES.md: a link leads out of the soul folder`, {}],
+      [
+        `[loader] Failed to read ${at(ZEN)}/RULES.md: a link leads out of the soul folder`,
+        {},
+      ],
       [`[loader] Failed to read ${at(ZEN)}/STYLE.md: BadResource`, {}],
     ]);
   });
@@ -714,38 +826,54 @@ describe("the files of a soul", () => {
     { file: "missing.md", reason: "NotFound" },
     { file: "docs", reason: "BadResource" },
     { file: "secret.md", reason: "a link leads out of the soul folder" },
-  ])("are left out and logged, when files.rules names $file: $reason", async ({ file, reason }) => {
-    const { at, load, warnings } = openLoader({
-      [`${ZEN}/soul.json`]: JSON.stringify({ files: { rules: file } }),
-      [`${ZEN}/SOUL.md`]: "Breathe.",
-      [`${ZEN}/docs/rules.md`]: "",
-      "~/private/secret.md": "secret",
-    });
-    fs.symlinkSync(at("~/private/secret.md"), at(`${ZEN}/secret.md`));
-
-    expect(textsOf(await load("zen", 2))).toEqual({ soulContent: "Breathe." });
-    expect(warnings).toEqual([[`[loader] Failed to read ${at(ZEN)}/${file}: ${reason}`, {}]]);
-  });
-
-  it.each(["face.png", "missing.png", "link.png", "https://example.com/face.png"])(
-    "are read, but never the avatar %s",
-    async (avatar) => {
-      const at = stubFolders({
-        [`${ZEN}/soul.json`]: JSON.stringify({ files: { avatar } }),
+  ])(
+    "are left out and logged, when files.rules names $file: $reason",
+    async ({ file, reason }) => {
+      const { at, load, warnings } = openLoader({
+        [`${ZEN}/soul.json`]: JSON.stringify({ files: { rules: file } }),
         [`${ZEN}/SOUL.md`]: "Breathe.",
-        "~/private/secret.png": "secret",
+        [`${ZEN}/docs/rules.md`]: "",
+        "~/private/secret.md": "secret",
       });
-      fs.writeFileSync(at(`${ZEN}/face.png`), Buffer.from("89504e470d0a1a0a", "hex"));
-      fs.symlinkSync(at("~/private/secret.png"), at(`${ZEN}/link.png`));
+      fs.symlinkSync(at("~/private/secret.md"), at(`${ZEN}/secret.md`));
 
-      for (const level of [1, 2, 3]) {
-        const { paths, result } = await recordCalls((loader) => loader.load("zen", level));
-
-        expect(result.manifest.files.avatar).toBe(avatar);
-        expect(textsOf(result)).toEqual(level > 1 ? { soulContent: "Breathe." } : {});
-        expect(paths).toContain(at(`${ZEN}/soul.json`));
-        expect(paths.filter((called) => called.includes(".png"))).toEqual([]);
-      }
-    },
+      expect(textsOf(await load("zen", 2))).toEqual({
+        soulContent: "Breathe.",
+      });
+      expect(warnings).toEqual([
+        [`[loader] Failed to read ${at(ZEN)}/${file}: ${reason}`, {}],
+      ]);
+    }
   );
+
+  it.each([
+    "face.png",
+    "missing.png",
+    "link.png",
+    "https://example.com/face.png",
+  ])("are read, but never the avatar %s", async (avatar) => {
+    const at = stubFolders({
+      [`${ZEN}/soul.json`]: JSON.stringify({ files: { avatar } }),
+      [`${ZEN}/SOUL.md`]: "Breathe.",
+      "~/private/secret.png": "secret",
+    });
+    fs.writeFileSync(
+      at(`${ZEN}/face.png`),
+      Buffer.from("89504e470d0a1a0a", "hex")
+    );
+    fs.symlinkSync(at("~/private/secret.png"), at(`${ZEN}/link.png`));
+
+    for (const level of [1, 2, 3]) {
+      const { paths, result } = await recordCalls((loader) =>
+        loader.load("zen", level)
+      );
+
+      expect(result.manifest.files.avatar).toBe(avatar);
+      expect(textsOf(result)).toEqual(
+        level > 1 ? { soulContent: "Breathe." } : {}
+      );
+      expect(paths).toContain(at(`${ZEN}/soul.json`));
+      expect(paths.filter((called) => called.includes(".png"))).toEqual([]);
+    }
+  });
 });

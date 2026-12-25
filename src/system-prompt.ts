@@ -1,12 +1,20 @@
-import type { SoulManifest } from "./types";
 import { Option } from "effect";
+
+import type { SoulManifest } from "./types";
 
 const onOneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
 /** One line for each fact that has a value. */
-const factLines = (facts: Record<string, boolean | string | readonly string[] | undefined>) =>
+const factLines = (
+  facts: Record<string, boolean | string | readonly string[] | undefined>
+) =>
   Object.entries(facts).flatMap(([label, fact = ""]) => {
-    const value = typeof fact === "boolean" ? (fact ? "yes" : "no") : [fact].flat().join(", ");
+    const value =
+      typeof fact === "boolean"
+        ? fact
+          ? "yes"
+          : "no"
+        : [fact].flat().join(", ");
     const text = onOneLine(value);
     return text ? [`${label}: ${text}`] : [];
   });
@@ -15,7 +23,7 @@ const factLines = (facts: Record<string, boolean | string | readonly string[] | 
 export const lawLines = ({ safety }: SoulManifest) =>
   (safety?.laws ?? []).map(
     ({ priority, rule, enforcement, scope }) =>
-      `- Priority ${priority} (${enforcement}, scope: ${scope}): ${onOneLine(rule)}`,
+      `- Priority ${priority} (${enforcement}, scope: ${scope}): ${onOneLine(rule)}`
   );
 
 function environmentLines(manifest: SoulManifest): string[] {
@@ -30,18 +38,24 @@ function environmentLines(manifest: SoulManifest): string[] {
     camera: hardware.hasCamera,
   };
   const partsWith = (presence: boolean) =>
-    Object.entries(parts).flatMap(([part, stated]) => (stated === presence ? [part] : []));
+    Object.entries(parts).flatMap(([part, stated]) =>
+      stated === presence ? [part] : []
+    );
   const details = (devices: object) =>
     Object.keys(devices).length > 0 ? JSON.stringify(devices) : undefined;
 
-  const sentence = environment === "any" ? [] : [`You are an **${environment}** agent.`];
+  const sentence =
+    environment === "any" ? [] : [`You are an **${environment}** agent.`];
   return sentence.concat(
     factLines({
-      "Primary interaction mode": interactionMode.some((mode) => mode !== "text")
+      "Primary interaction mode": interactionMode.some(
+        (mode) => mode !== "text"
+      )
         ? interactionMode
         : undefined,
       Hardware: partsWith(true),
-      Safety: physical.contactPolicy && `${physical.contactPolicy} contact policy`,
+      Safety:
+        physical.contactPolicy && `${physical.contactPolicy} contact policy`,
       "Missing hardware": partsWith(false),
       Mobility: hardware.mobility,
       Manipulator: hardware.manipulator,
@@ -57,22 +71,25 @@ function environmentLines(manifest: SoulManifest): string[] {
       "Emergency stop": physical.emergencyStop,
       "Collision avoidance": physical.collisionAvoidance,
       "Soft exterior": physical.softExterior,
-    }),
+    })
   );
 }
 
-export function buildSystemPrompt(manifest: SoulManifest, level: number = 2): string {
+export function buildSystemPrompt(
+  manifest: SoulManifest,
+  level: number = 2
+): string {
   const parts: string[] = [];
 
   const push = (
     prefix: string,
     content: string | null | undefined,
     minLevel: number = 1,
-    guard: boolean = true,
+    guard: boolean = true
   ) =>
     Option.fromNullishOr(content).pipe(
       Option.filter(() => level >= minLevel && guard),
-      Option.map((c) => parts.push(`${prefix}${c}`)),
+      Option.map((c) => parts.push(`${prefix}${c}`))
     );
 
   // ── Level 1: Basic info ─────────────────────────────────────────────────────
@@ -96,7 +113,7 @@ export function buildSystemPrompt(manifest: SoulManifest, level: number = 2): st
     "\n\n── Calibration Examples",
     "",
     3,
-    Boolean(manifest.examplesGoodContent ?? manifest.examplesBadContent),
+    Boolean(manifest.examplesGoodContent ?? manifest.examplesBadContent)
   );
   push("\n\n── Good Outputs\n\n", manifest.examplesGoodContent, 3);
   push("\n\n── Outputs to Avoid\n\n", manifest.examplesBadContent, 3);
@@ -104,7 +121,8 @@ export function buildSystemPrompt(manifest: SoulManifest, level: number = 2): st
   // ── Environment: embodied agent constraints ───────────────────────────────────
   if (manifest.environment !== "virtual") {
     const environment = environmentLines(manifest);
-    if (environment.length > 0) parts.push(`\n\n── Environment\n${environment.join("\n")}`);
+    if (environment.length > 0)
+      parts.push(`\n\n── Environment\n${environment.join("\n")}`);
 
     const laws = lawLines(manifest);
     if (laws.length > 0) parts.push(`\n\n── Safety Laws\n\n${laws.join("\n")}`);

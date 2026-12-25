@@ -17,9 +17,10 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "erasableSyntaxOnly": true,
-    "noFallthroughCasesInSwitch": true
+    "noFallthroughCasesInSwitch": true,
+    "strictNullChecks": true
   },
   // NOTE: a bare ".pi" matches nothing, because TypeScript reads a name with a dot as a file.
-  "include": [".pi/**/*", "src", "tests"],
+  "include": [".pi/**/*", "src", "test", "vite.config.ts"],
   "exclude": ["src/.source"]
 }

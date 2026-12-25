@@ -1,16 +1,17 @@
-import { type Cause, Effect, MutableRef, Option, pipe } from "effect";
 import type {
   ExtensionAPI,
   ExtensionCommandContext,
   ExtensionContext,
 } from "@oh-my-pi/pi-coding-agent";
-import type { AppRuntime } from "./runtime";
-import type { SoulSession } from "./session-soul";
-import type { HeartbeatMode, ParsedSoulCommand } from "./types";
-import { SoulSpecLoader, type LoadedSoul } from "./loader";
+import { type Cause, Effect, MutableRef, Option, pipe } from "effect";
+
 import { heartbeatMessage } from "./heartbeat-notice";
 import { describeCause, notifyUI, printableText } from "./helpers/notify-ui";
+import { SoulSpecLoader, type LoadedSoul } from "./loader";
+import type { AppRuntime } from "./runtime";
+import type { SoulSession } from "./session-soul";
 import { lawLines } from "./system-prompt";
+import type { HeartbeatMode, ParsedSoulCommand } from "./types";
 
 export function parseSoulCommandArgs(args: string): ParsedSoulCommand {
   const trimmed = args.trim();
@@ -49,9 +50,11 @@ export function parseSoulCommandArgs(args: string): ParsedSoulCommand {
 
   // Parse optional --level flag using Option (match can return null)
   const level = pipe(
-    Option.fromNullishOr(/--level\s*=\s*(\d+)/i.exec(trimmed) ?? /--level\s+(\d+)/i.exec(trimmed)),
+    Option.fromNullishOr(
+      /--level\s*=\s*(\d+)/i.exec(trimmed) ?? /--level\s+(\d+)/i.exec(trimmed)
+    ),
     Option.map((m) => Math.max(1, Math.min(3, Number.parseInt(m[1], 10)))),
-    Option.getOrElse(() => 2),
+    Option.getOrElse(() => 2)
   );
 
   // Strip --level flag to get soul name
@@ -71,23 +74,33 @@ export function parseSoulCommandArgs(args: string): ParsedSoulCommand {
  * the soul is loaded at Level 3. `off` never warns (nothing was going to fire).
  * Returns the notice string, or `undefined` when no notice is warranted.
  */
-function heartbeatLevelNotice(mode: HeartbeatMode, level: number): string | undefined {
+function heartbeatLevelNotice(
+  mode: HeartbeatMode,
+  level: number
+): string | undefined {
   if (mode === "off" || level >= 3) return undefined;
   return "Heartbeat needs level 3 to send reminders; will activate when this soul is loaded at level 3.";
 }
 
-export const NO_SOULS_FOUND = "No souls found. Create a souls/ directory with soul.json files.";
+export const NO_SOULS_FOUND =
+  "No souls found. Create a souls/ directory with soul.json files.";
 const NO_ACTIVE_SOUL = "No active soul. Use /soul <name> to activate one.";
 
 /** Turns a failure into an error notice that starts with `headline`. */
 export const notifyFailure = (ctx: ExtensionContext, headline: string) =>
   Effect.catchCause((cause: Cause.Cause<unknown>) =>
-    Effect.sync(() => notifyUI(ctx, `${headline}: ${describeCause(cause)}`, "error")),
+    Effect.sync(() =>
+      notifyUI(ctx, `${headline}: ${describeCause(cause)}`, "error")
+    )
   );
 
-function soulLineParts({ key, manifest }: LoadedSoul): { namePart: string; summary: string } {
+function soulLineParts({ key, manifest }: LoadedSoul): {
+  namePart: string;
+  summary: string;
+} {
   const summary = manifest.disclosure?.summary ?? manifest.description ?? "";
-  const namePart = manifest.displayName === key ? key : `${key} — ${manifest.displayName}`;
+  const namePart =
+    manifest.displayName === key ? key : `${key} — ${manifest.displayName}`;
   return { namePart, summary };
 }
 
@@ -97,7 +110,7 @@ export type KnownSouls = MutableRef.MutableRef<readonly LoadedSoul[]>;
 /** Reads the souls from disk into `knownSouls`, and returns them. */
 export function scanSouls(knownSouls: KnownSouls) {
   return SoulSpecLoader.use((loader) => loader.list()).pipe(
-    Effect.map((souls) => MutableRef.setAndGet(knownSouls, souls)),
+    Effect.map((souls) => MutableRef.setAndGet(knownSouls, souls))
   );
 }
 
@@ -112,7 +125,7 @@ export function scanSouls(knownSouls: KnownSouls) {
 export function registerSoulListCommand(
   pi: ExtensionAPI,
   runtime: AppRuntime,
-  knownSouls: KnownSouls,
+  knownSouls: KnownSouls
 ): void {
   pi.registerCommand("soul-list", {
     description: "List all available SoulSpec personas",
@@ -146,7 +159,7 @@ export function registerSoulCommand(
   pi: ExtensionAPI,
   runtime: AppRuntime,
   session: SoulSession,
-  knownSouls: KnownSouls,
+  knownSouls: KnownSouls
 ): void {
   pi.registerCommand("soul", {
     description:
@@ -194,7 +207,7 @@ export function registerSoulCommand(
               value: "--heartbeat off",
               label: "off",
               description: "Disable heartbeat reminders",
-            },
+            }
           );
         }
 
@@ -267,8 +280,8 @@ export function registerSoulCommand(
                     : `Heartbeat mode set to ${mode}. Takes effect on the next turn.`;
               notifyUI(ctx, settingMsg, "info");
             }),
-            notifyFailure(ctx, "Error updating heartbeat mode"),
-          ),
+            notifyFailure(ctx, "Error updating heartbeat mode")
+          )
         );
         return;
       }
@@ -277,10 +290,14 @@ export function registerSoulCommand(
         await runtime.runPromise(
           session.deactivate.pipe(
             Effect.map(() =>
-              notifyUI(ctx, "Soul deactivated. No soul will auto-load in future sessions.", "info"),
+              notifyUI(
+                ctx,
+                "Soul deactivated. No soul will auto-load in future sessions.",
+                "info"
+              )
             ),
-            notifyFailure(ctx, "Error deactivating soul"),
-          ),
+            notifyFailure(ctx, "Error deactivating soul")
+          )
         );
         return;
       }
@@ -306,19 +323,30 @@ export function registerSoulCommand(
       // Activate
       await runtime.runPromise(
         session.activate(parsed.soulName, parsed.level).pipe(
-          Effect.map(({ level, manifest: { displayName, deprecated, supersededBy } }) => {
-            notifyUI(
-              ctx,
-              `Now using soul: ${displayName} (level ${level}). This soul will auto-load in future sessions.`,
-              "info",
-            );
-            if (deprecated) {
-              const successor = supersededBy ? ` Use ${supersededBy} instead.` : "";
-              notifyUI(ctx, `This soul is deprecated.${successor}`, "warning");
+          Effect.map(
+            ({
+              level,
+              manifest: { displayName, deprecated, supersededBy },
+            }) => {
+              notifyUI(
+                ctx,
+                `Now using soul: ${displayName} (level ${level}). This soul will auto-load in future sessions.`,
+                "info"
+              );
+              if (deprecated) {
+                const successor = supersededBy
+                  ? ` Use ${supersededBy} instead.`
+                  : "";
+                notifyUI(
+                  ctx,
+                  `This soul is deprecated.${successor}`,
+                  "warning"
+                );
+              }
             }
-          }),
-          notifyFailure(ctx, "Error activating soul"),
-        ),
+          ),
+          notifyFailure(ctx, "Error activating soul")
+        )
       );
     },
   });
@@ -336,7 +364,7 @@ export function registerSoulInfoCommand(
   pi: ExtensionAPI,
   runtime: AppRuntime,
   session: SoulSession,
-  knownSouls: KnownSouls,
+  knownSouls: KnownSouls
 ): void {
   pi.registerCommand("soul-info", {
     description:
@@ -368,8 +396,8 @@ export function registerSoulInfoCommand(
 
             notifyUI(ctx, msg, "info");
           }),
-          notifyFailure(ctx, "Error getting soul info"),
-        ),
+          notifyFailure(ctx, "Error getting soul info")
+        )
       );
     },
   });
@@ -389,7 +417,7 @@ export function registerSoulHeartbeatCommand(
   pi: ExtensionAPI,
   runtime: AppRuntime,
   session: SoulSession,
-  knownSouls: KnownSouls,
+  knownSouls: KnownSouls
 ): void {
   pi.registerCommand("soul-heartbeat", {
     description:
@@ -410,7 +438,7 @@ export function registerSoulHeartbeatCommand(
               notifyUI(
                 ctx,
                 `Heartbeat content loads at Level 3; the active soul is at Level ${level}. Re-activate with /soul <name> --level 3 to enable it.`,
-                "info",
+                "info"
               );
               return;
             }
@@ -421,10 +449,14 @@ export function registerSoulHeartbeatCommand(
             }
 
             pi.sendMessage(heartbeatMessage(manifest.heartbeatContent));
-            notifyUI(ctx, "Heartbeat sent. The active soul has been re-grounded.", "info");
+            notifyUI(
+              ctx,
+              "Heartbeat sent. The active soul has been re-grounded.",
+              "info"
+            );
           }),
-          notifyFailure(ctx, "Error running manual heartbeat"),
-        ),
+          notifyFailure(ctx, "Error running manual heartbeat")
+        )
       );
     },
   });

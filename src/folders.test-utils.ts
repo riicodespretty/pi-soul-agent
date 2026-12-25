@@ -1,9 +1,11 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+
 import { onTestFinished, vi } from "vitest";
-import { makeRuntime } from "../src/runtime";
-import type { SoulManifestData } from "../src/types";
+
+import { makeRuntime } from "./runtime";
+import type { SoulManifestData } from "./types";
 
 // NOTE: a test that maps no folders must not reach the souls of the user.
 vi.stubEnv("HOME", "/nonexistent");
@@ -47,7 +49,8 @@ export const DEFAULT_SOURCE: SoulManifestData = {
     bad: "examples/bad-outputs.md",
   },
   disclosure: {
-    summary: "Infrastructure-obsessed DevOps engineer with strong CI/CD opinions.",
+    summary:
+      "Infrastructure-obsessed DevOps engineer with strong CI/CD opinions.",
   },
   deprecated: false,
   repository: "https://github.com/clawsouls/souls",
@@ -67,11 +70,15 @@ export const manifestWith = (place: string, value: unknown) =>
  * relative to the working folder. Returns a function that gives the real path of such a path.
  */
 export function stubFolders(files: Record<string, string> = {}) {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pi-soul-agent-")));
+  const root = fs.realpathSync(
+    fs.mkdtempSync(path.join(os.tmpdir(), "pi-soul-agent-"))
+  );
   const home = path.join(root, "home");
   const cwd = path.join(root, "project");
   const at = (file: string) =>
-    file.startsWith("~/") ? path.join(home, file.slice(2)) : path.join(cwd, file);
+    file.startsWith("~/")
+      ? path.join(home, file.slice(2))
+      : path.join(cwd, file);
   fs.mkdirSync(home);
   fs.mkdirSync(cwd);
   for (const [file, text] of Object.entries(files)) {
@@ -93,6 +100,11 @@ export function stubFolders(files: Record<string, string> = {}) {
 
 /** The services of one extension instance over the real file system. `logger` records its calls. */
 export function createTestRuntime() {
-  const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+  const logger = {
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+  };
   return { logger, runtime: makeRuntime(logger) };
 }

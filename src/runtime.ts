@@ -1,6 +1,7 @@
-import { Layer, ManagedRuntime } from "effect";
 import { layer as NodeFileSystemLayer } from "@effect/platform-node/NodeFileSystem";
 import { layer as NodePathLayer } from "@effect/platform-node/NodePath";
+import { Layer, ManagedRuntime } from "effect";
+
 import { SoulSpecLoader } from "./loader";
 import { loggerLayer, type HostLogger } from "./logger";
 import { ActiveSoulPersistence } from "./persistence";
@@ -9,8 +10,10 @@ import { ActiveSoulPersistence } from "./persistence";
 export const makeRuntime = (logger: HostLogger) =>
   ManagedRuntime.make(
     Layer.mergeAll(SoulSpecLoader.layer, ActiveSoulPersistence.layer).pipe(
-      Layer.provideMerge(Layer.mergeAll(NodeFileSystemLayer, NodePathLayer, loggerLayer(logger))),
-    ),
+      Layer.provideMerge(
+        Layer.mergeAll(NodeFileSystemLayer, NodePathLayer, loggerLayer(logger))
+      )
+    )
   );
 
 export type AppRuntime = ReturnType<typeof makeRuntime>;

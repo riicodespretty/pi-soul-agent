@@ -1,15 +1,20 @@
-import { Effect, Option, Predicate, Schema as S } from "effect";
+import os from "node:os";
+
+import { Effect, Option, Schema as S } from "effect";
 import type { FileSystem } from "effect/FileSystem";
 import { Path } from "effect/Path";
 import { type PlatformError, systemError } from "effect/PlatformError";
-import os from "node:os";
-import { SoulManifestDataSchema, type SoulManifest } from "../types";
+
 import { FileSystemError, ManifestParseError } from "../errors";
+import { SoulManifestDataSchema, type SoulManifest } from "../types";
 
 export function resolveOsHomeDir(env: NodeJS.ProcessEnv) {
   return Option.getOrElse(
-    Option.firstSomeOf([Option.fromNullishOr(env.HOME), Option.fromNullishOr(env.USERPROFILE)]),
-    () => os.homedir(),
+    Option.firstSomeOf([
+      Option.fromNullishOr(env.HOME),
+      Option.fromNullishOr(env.USERPROFILE),
+    ]),
+    () => os.homedir()
   );
 }
 
@@ -21,20 +26,20 @@ export function expandHome(p: string) {
   });
 }
 
+const withRecommendedSkills = (manifest: Readonly<Record<string, S.Json>>) => ({
+  ...manifest,
+  recommendedSkills:
+    [manifest.recommendedSkills, manifest.skills].find((skills) =>
+      Array.isArray(skills)
+    ) ?? [],
+});
+
 /** Decode the JSON value `raw` of the manifest `file`. */
 export function parseManifest(
-  raw: unknown,
-  file: string,
+  raw: S.Json,
+  file: string
 ): Effect.Effect<SoulManifest, ManifestParseError> {
-  let input = raw;
-  if (Predicate.isObject(raw)) {
-    const recommendedSkills = Array.isArray(raw.recommendedSkills)
-      ? raw.recommendedSkills
-      : Array.isArray(raw.skills)
-        ? raw.skills
-        : [];
-    input = { ...raw, recommendedSkills };
-  }
+  const input = S.is(S.JsonObject)(raw) ? withRecommendedSkills(raw) : raw;
 
   return S.decodeUnknownEffect(SoulManifestDataSchema)(input).pipe(
     Effect.annotateLogs({ file }),
@@ -51,15 +56,19 @@ export function parseManifest(
           message: `Failed to parse ${file}: ${cause.message}`,
           path: file,
           cause,
-        }),
-    ),
+        })
+    )
   );
 }
 
 // ── File reading ──
 
 const readError = (path: string) => (cause: PlatformError) =>
-  new FileSystemError({ message: `Failed to read ${path}: ${cause.reason._tag}`, path, cause });
+  new FileSystemError({
+    message: `Failed to read ${path}: ${cause.reason._tag}`,
+    path,
+    cause,
+  });
 
 /** Read a regular file. A read of anything else, such as a pipe or a device, can wait forever. */
 const readRegularFile = (fs: FileSystem, path: string) =>
@@ -73,8 +82,8 @@ const readRegularFile = (fs: FileSystem, path: string) =>
             method: "readFileString",
             description: "not a regular file",
             pathOrDescriptor: path,
-          }),
-        ),
+          })
+        )
   );
 
 /**
@@ -83,21 +92,21 @@ const readRegularFile = (fs: FileSystem, path: string) =>
  */
 export function readJsonFile(
   fs: FileSystem,
-  soulPath: string,
-): Effect.Effect<unknown, FileSystemError | ManifestParseError> {
+  soulPath: string
+): Effect.Effect<S.Json, FileSystemError | ManifestParseError> {
   return readRegularFile(fs, soulPath).pipe(
     Effect.mapError(readError(soulPath)),
     Effect.flatMap((content) =>
       Effect.try({
-        try: (): unknown => JSON.parse(content),
+        try: () => S.decodeUnknownSync(S.Json)(JSON.parse(content)),
         catch: (cause) =>
           new ManifestParseError({
             message: `Failed to parse ${soulPath}: ${String(cause)}`,
             path: soulPath,
             cause,
           }),
-      }),
-    ),
+      })
+    )
   );
 }
 
@@ -108,7 +117,7 @@ export function readJsonFile(
 export function readSoulFile(
   fs: FileSystem,
   folder: string,
-  file: string,
+  file: string
 ): Effect.Effect<string, FileSystemError, Path> {
   const path = `${folder}/${file}`;
   return Effect.gen(function* () {
@@ -122,5 +131,9 @@ export function readSoulFile(
       });
     }
     return yield* readRegularFile(fs, realPath);
-  }).pipe(Effect.catchTag("PlatformError", (cause) => Effect.fail(readError(path)(cause))));
+  }).pipe(
+    Effect.catchTag("PlatformError", (cause) =>
+      Effect.fail(readError(path)(cause))
+    )
+  );
 }

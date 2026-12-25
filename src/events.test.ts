@@ -1,9 +1,11 @@
 import fs from "node:fs";
+
 import { describe, it, expect } from "@effect/vitest";
 import { onTestFinished, vi } from "vitest";
+
 import piSoulAgent from "../.pi/extensions/soul";
-import { createFakeHost } from "./fake-host";
-import { stubFolders } from "./helpers";
+import { createFakeHost } from "./fake-host.test-utils";
+import { stubFolders } from "./folders.test-utils";
 
 const ACTIVE_SOUL = "~/.pi/agent/.active-soul.json";
 const MANIFEST = "~/.openclaw/souls/clawsouls/zen/soul.json";
@@ -20,7 +22,8 @@ const zenIsSaved = {
 };
 const zenBeatsEveryTurn = {
   ...zen,
-  [ACTIVE_SOUL]: '{ "soul": "zen", "level": 3, "updatedAt": 1, "heartbeatMode": 1 }',
+  [ACTIVE_SOUL]:
+    '{ "soul": "zen", "level": 3, "updatedAt": 1, "heartbeatMode": 1 }',
 };
 const coder = {
   "souls/coder/soul.json": '{ "files": { "soul": "SOUL.md" } }',
@@ -37,7 +40,10 @@ const startHost = (files: Record<string, string>) => {
   return { at, host };
 };
 
-const turnWith = (toolResults: { toolName: string; isError: boolean }[], stopReason = "stop") => ({
+const turnWith = (
+  toolResults: { toolName: string; isError: boolean }[],
+  stopReason = "stop"
+) => ({
   turnIndex: 0,
   message: { role: "assistant", stopReason },
   toolResults,
@@ -97,7 +103,9 @@ describe("heartbeats — activation-anchored scheduler", () => {
   });
 
   it("fires full as a ramp-then-plateau anchored to activation (control)", async () => {
-    const { firedAt } = await drive(217, { 1: ["zen --level 3", "--heartbeat full"] });
+    const { firedAt } = await drive(217, {
+      1: ["zen --level 3", "--heartbeat full"],
+    });
     expect(firedAt).toEqual([7, 19, 37, 109, 217]);
     // Ramp gaps taper (12, 18, 72) then the schedule PLATEAUS: the 5th fire lands
     // a constant 108 turns after the 4th, and holds there thereafter.
@@ -106,19 +114,26 @@ describe("heartbeats — activation-anchored scheduler", () => {
   });
 
   it("re-anchors and restarts the schedule when the active-soul identity changes", async () => {
-    const { firedAt } = await drive(15, { 1: ["zen --level 3"], 8: ["zen --level 3"] });
+    const { firedAt } = await drive(15, {
+      1: ["zen --level 3"],
+      8: ["zen --level 3"],
+    });
     expect(firedAt).toEqual([7, 14]);
   });
 
   it("fires a custom integer mode N every N turns from activation", async () => {
-    const { firedAt, sent } = await drive(15, { 1: ["zen --level 3", "--heartbeat 4"] });
+    const { firedAt, sent } = await drive(15, {
+      1: ["zen --level 3", "--heartbeat 4"],
+    });
     expect(firedAt).toEqual([5, 9, 13]);
     expect(sent).toEqual([heartbeat, heartbeat, heartbeat]);
   });
   it("anchors a custom integer mode to a mid-session activation", async () => {
     // Custom N=3 activates at turn 5. The activation turn (5) is count 0 and does
     // NOT fire; the schedule restarts and beats land every 3 → turns 8, 11, 14.
-    const { firedAt } = await drive(15, { 5: ["zen --level 3", "--heartbeat 3"] });
+    const { firedAt } = await drive(15, {
+      5: ["zen --level 3", "--heartbeat 3"],
+    });
     expect(firedAt).toEqual([8, 11, 14]);
   });
 
@@ -174,7 +189,10 @@ describe("the start of a session", () => {
     await host.emit("session_start");
 
     expect(host.notices).toEqual([
-      { message: "Souls available (2). Use /soul <name> to activate one.", level: "info" },
+      {
+        message: "Souls available (2). Use /soul <name> to activate one.",
+        level: "info",
+      },
     ]);
   });
 
@@ -186,7 +204,7 @@ describe("the start of a session", () => {
     expect(host.notices).toEqual([
       {
         message: expect.stringMatching(
-          /^Error in session_start: SoulLoadError: Failed to parse .*\/zen\/soul\.json: .*JSON/,
+          /^Error in session_start: SoulLoadError: Failed to parse .*\/zen\/soul\.json: .*JSON/
         ),
         level: "error",
       },
@@ -200,7 +218,8 @@ describe("the start of a session", () => {
 
     expect(host.notices).toEqual([
       {
-        message: "No souls found. Create a souls/ directory with soul.json files.",
+        message:
+          "No souls found. Create a souls/ directory with soul.json files.",
         level: "info",
       },
     ]);
@@ -209,14 +228,19 @@ describe("the start of a session", () => {
   it("loads the saved soul when a search folder cannot be read, and logs that to the host", async () => {
     const consoleLog = vi.spyOn(console, "log").mockImplementation(() => {});
     onTestFinished(() => consoleLog.mockRestore());
-    const { host } = startHost({ ...zenIsSaved, "~/.pi/agent/souls": "not a folder" });
+    const { host } = startHost({
+      ...zenIsSaved,
+      "~/.pi/agent/souls": "not a folder",
+    });
 
     await host.emit("session_start");
 
     expect(host.notices).toEqual([autoLoaded]);
     expect(host.logger.warn).toHaveBeenCalledWith(
-      expect.stringMatching(/Failed to read .*\/\.pi\/agent\/souls: BadResource/),
-      {},
+      expect.stringMatching(
+        /Failed to read .*\/\.pi\/agent\/souls: BadResource/
+      ),
+      {}
     );
     expect(consoleLog).not.toHaveBeenCalled();
   });
@@ -232,7 +256,10 @@ describe("before_agent_start", () => {
     expect(result).toEqual({
       systemPrompt: ["You are a coding agent.", "Follow the rules.", zenPrompt],
     });
-    expect(systemPrompt).toEqual(["You are a coding agent.", "Follow the rules."]);
+    expect(systemPrompt).toEqual([
+      "You are a coding agent.",
+      "Follow the rules.",
+    ]);
   });
 
   it("leaves the system prompt alone without a soul", async () => {
@@ -252,7 +279,9 @@ describe("before_agent_start", () => {
       systemPrompt: ["B", "C", zenPrompt],
       message: coderMessage,
     });
-    expect(await host.prompt(["A"])).toEqual({ systemPrompt: ["A", zenPrompt] });
+    expect(await host.prompt(["A"])).toEqual({
+      systemPrompt: ["A", zenPrompt],
+    });
   });
 
   it("returns only a message when the conversation began without a soul", async () => {
@@ -272,7 +301,9 @@ describe("before_agent_start", () => {
     expect(await host.emit("before_agent_start", revive)).toEqual([undefined]);
     await host.run("soul", "coder");
 
-    expect(await host.prompt(["A"])).toEqual({ systemPrompt: ["A", coderPrompt] });
+    expect(await host.prompt(["A"])).toEqual({
+      systemPrompt: ["A", coderPrompt],
+    });
     expect(await host.emit("before_agent_start", revive)).toEqual([undefined]);
   });
 
@@ -283,14 +314,16 @@ describe("before_agent_start", () => {
     expect(host.notices).toEqual([
       {
         message: expect.stringMatching(
-          /^Error injecting soul prompt: SoulLoadError: Failed to parse .*\/zen\/soul\.json: .*JSON/,
+          /^Error injecting soul prompt: SoulLoadError: Failed to parse .*\/zen\/soul\.json: .*JSON/
         ),
         level: "error",
       },
     ]);
 
     fs.writeFileSync(at(MANIFEST), zen[MANIFEST]);
-    expect(await host.prompt(["A"])).toEqual({ systemPrompt: ["A", zenPrompt] });
+    expect(await host.prompt(["A"])).toEqual({
+      systemPrompt: ["A", zenPrompt],
+    });
   });
 
   it("shows at the next prompt, and not on resume, that the soul cannot be loaded", async () => {
@@ -316,16 +349,22 @@ describe("before_agent_start", () => {
 
     host.branch.add({ type: "reset_boundary" });
     await host.emit("session_clear");
-    expect(await host.prompt(["A"])).toEqual({ systemPrompt: ["A", coderPrompt] });
+    expect(await host.prompt(["A"])).toEqual({
+      systemPrompt: ["A", coderPrompt],
+    });
 
     await host.run("soul", "zen");
     await host.emit("session_switch", { reason: "new" });
     host.branch.entries.length = 0;
-    expect(await host.prompt(["A"])).toEqual({ systemPrompt: ["A", zenPrompt] });
+    expect(await host.prompt(["A"])).toEqual({
+      systemPrompt: ["A", zenPrompt],
+    });
 
     await host.run("soul", "coder");
     await host.emit("session_switch", { reason: "resume" });
-    expect(await host.prompt(["A"])).toEqual({ systemPrompt: ["A", coderPrompt] });
+    expect(await host.prompt(["A"])).toEqual({
+      systemPrompt: ["A", coderPrompt],
+    });
   });
 });
 
@@ -338,7 +377,9 @@ describe("turn_end", () => {
 
     const handled = host.emit("turn_end", toolTurn);
 
-    expect(host.sent).toEqual([{ message: heartbeat, options: { deliverAs: "aside" } }]);
+    expect(host.sent).toEqual([
+      { message: heartbeat, options: { deliverAs: "aside" } },
+    ]);
     await handled;
   });
 
@@ -351,7 +392,9 @@ describe("turn_end", () => {
     await host.emit("turn_end", toolTurn);
     await host.emit("turn_end", toolTurn);
 
-    expect(host.sent).toEqual([{ message: coderMessage, options: { deliverAs: "aside" } }]);
+    expect(host.sent).toEqual([
+      { message: coderMessage, options: { deliverAs: "aside" } },
+    ]);
   });
 
   it.each(["new", "resume"])(
@@ -363,13 +406,22 @@ describe("turn_end", () => {
 
       await host.emit("turn_end", toolTurn);
 
-      expect(host.sent).toEqual([{ message: coderMessage, options: { deliverAs: "aside" } }]);
-    },
+      expect(host.sent).toEqual([
+        { message: coderMessage, options: { deliverAs: "aside" } },
+      ]);
+    }
   );
 
-  it.each<{ end: string; toolResults: typeof toolTurn.toolResults; stopReason?: string }>([
+  it.each<{
+    end: string;
+    toolResults: typeof toolTurn.toolResults;
+    stopReason?: string;
+  }>([
     { end: "without a tool call", toolResults: [] },
-    { end: "with a successful yield", toolResults: [{ toolName: "yield", isError: false }] },
+    {
+      end: "with a successful yield",
+      toolResults: [{ toolName: "yield", isError: false }],
+    },
     {
       end: "with a yield next to another tool",
       toolResults: [
@@ -398,7 +450,7 @@ describe("turn_end", () => {
 
       expect(host.sent).toEqual([]);
       expect(await host.prompt()).toMatchObject({ message: heartbeat });
-    },
+    }
   );
 
   it.each([
@@ -406,7 +458,11 @@ describe("turn_end", () => {
     { tool: "failed bash", result: { toolName: "bash", isError: true } },
     {
       tool: "bash that goes on in the background",
-      result: { toolName: "bash", isError: false, details: { async: { state: "running" } } },
+      result: {
+        toolName: "bash",
+        isError: false,
+        details: { async: { state: "running" } },
+      },
     },
   ])(
     "holds the heartbeat back after a $tool, because OMP may have stopped the run",
@@ -420,8 +476,10 @@ describe("turn_end", () => {
       expect(host.sent).toEqual([]);
 
       await host.emit("turn_end", toolTurn);
-      expect(host.sent).toEqual([{ message: heartbeat, options: { deliverAs: "aside" } }]);
-    },
+      expect(host.sent).toEqual([
+        { message: heartbeat, options: { deliverAs: "aside" } },
+      ]);
+    }
   );
 });
 
@@ -447,6 +505,8 @@ describe("session_compact", () => {
     await host.emit("turn_end", lastTurn);
     await compact();
     expect(host.sent).toEqual([steer, steer]);
-    expect(await host.prompt(["A"])).toEqual({ systemPrompt: ["A", coderPrompt] });
+    expect(await host.prompt(["A"])).toEqual({
+      systemPrompt: ["A", coderPrompt],
+    });
   });
 });

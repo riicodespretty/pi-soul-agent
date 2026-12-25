@@ -15,7 +15,7 @@ This is the quality bar of the repository. Only the maintainer may lower it.
 All of them were 0 on 2026-12-24.
 
 - **Lint errors** include the warnings of Oxlint's default rules. `lint.categories` in `vite.config.ts` turns them into errors.
-- **Skipped tests** are lint errors too: `vite.config.ts` forbids `.skip`, `.skipIf`, `.runIf`, `.todo` and `.only` in `tests/`.
+- **Skipped tests** are lint errors too: `vite.config.ts` forbids `.skip`, `.skipIf`, `.runIf`, `.todo` and `.only` in `*.test.ts`, `*.test-utils.ts` and `test/`.
 - **Suppressions** are comments that turn a check off, such as `@ts-ignore` or `oxlint-disable`.
 - **The pre-commit hook** repairs and checks the staged files. The gate keeps the same command and runs it on all files.
 - **The gate** is `gate run` of the `go` skill. Its commands are in `.go-factory.json`. No CI job runs these checks.

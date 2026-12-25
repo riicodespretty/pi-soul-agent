@@ -1,19 +1,24 @@
 import fs from "node:fs";
+
 import { describe, it, expect } from "@effect/vitest";
 import { Deferred, Effect } from "effect";
 import { vi } from "vitest";
-import { FileSystemError } from "../src/errors";
-import type { HiddenMessage } from "../src/heartbeat-notice";
-import { ActiveSoulPersistence } from "../src/persistence";
-import type { AppRuntime } from "../src/runtime";
-import { makeSoulSession, type Turn } from "../src/session-soul";
-import type { HeartbeatMode } from "../src/types";
-import { createBranch } from "./fake-host";
-import { createTestRuntime, stubFolders } from "./helpers";
+
+import { FileSystemError } from "./errors";
+import { createBranch } from "./fake-host.test-utils";
+import { createTestRuntime, stubFolders } from "./folders.test-utils";
+import type { HiddenMessage } from "./heartbeat-notice";
+import { ActiveSoulPersistence } from "./persistence";
+import type { AppRuntime } from "./runtime";
+import { makeSoulSession, type Turn } from "./session-soul";
+import type { HeartbeatMode } from "./types";
 
 const ACTIVE_SOUL = "~/.pi/agent/.active-soul.json";
-const savedSoul = (soul: string, heartbeatMode: HeartbeatMode = "lite", level = 3) =>
-  JSON.stringify({ soul, level, updatedAt: 1, heartbeatMode });
+const savedSoul = (
+  soul: string,
+  heartbeatMode: HeartbeatMode = "lite",
+  level = 3
+) => JSON.stringify({ soul, level, updatedAt: 1, heartbeatMode });
 
 const soulFiles = (name: string) => ({
   [`~/.pi/agent/souls/${name}/soul.json`]: JSON.stringify({
@@ -33,7 +38,8 @@ const promptOf = (name: string) => `\n\n── Personality\n\nPersona ${name}`;
 /** "soul a" for the message with soul a, "Beat a" for its heartbeat, "no soul" for a clear message. */
 function nameOf(message?: HiddenMessage) {
   if (message?.customType === "soulspec-clear") return "no soul";
-  const [, text, soul] = /(Persona|Beat) (\w+)/.exec(message?.content ?? "") ?? [];
+  const [, text, soul] =
+    /(Persona|Beat) (\w+)/.exec(message?.content ?? "") ?? [];
   return text === "Persona" ? `soul ${soul}` : text && `Beat ${soul}`;
 }
 
@@ -64,11 +70,14 @@ class TestSession {
   /** A prompt that the model reads. With `isDropped`, OMP drops the result and asks again later. */
   async prompt({ isDropped = false } = {}) {
     const { head, message } = await this.#runtime.runPromise(
-      this.#session.startPrompt(this.branch),
+      this.#session.startPrompt(this.branch)
     );
     if (message && !isDropped) this.branch.addMessage(message);
     if (!isDropped) this.#systemPrompt = head ? ["OMP", head] : ["OMP"];
-    return { head: /Persona (\w+)/.exec(head ?? "")?.[1], message: nameOf(message) };
+    return {
+      head: /Persona (\w+)/.exec(head ?? "")?.[1],
+      message: nameOf(message),
+    };
   }
 
   /** OMP builds its own blocks again, as it does after a compaction or a rewind between runs. */
@@ -83,8 +92,14 @@ class TestSession {
 
   /** The same, up to the moment when OMP has queued the message and not yet stored it. */
   async queueingTurn() {
-    const turn = { isAnswer: true, runGoesOn: true, systemPrompt: this.#systemPrompt };
-    return nameOf(await this.#runtime.runPromise(this.#session.endTurn(turn, this.branch)));
+    const turn = {
+      isAnswer: true,
+      runGoesOn: true,
+      systemPrompt: this.#systemPrompt,
+    };
+    return nameOf(
+      await this.#runtime.runPromise(this.#session.endTurn(turn, this.branch))
+    );
   }
 
   lastTurn() {
@@ -127,7 +142,9 @@ class TestSession {
 
   #endTurn(turn: Omit<Turn, "systemPrompt">) {
     const systemPrompt = this.#systemPrompt;
-    return this.#read(this.#session.endTurn({ ...turn, systemPrompt }, this.branch));
+    return this.#read(
+      this.#session.endTurn({ ...turn, systemPrompt }, this.branch)
+    );
   }
 
   async #read(sending: Effect.Effect<HiddenMessage | undefined>) {
@@ -139,7 +156,10 @@ class TestSession {
 
 /** A session with soul a in the head, after its first prompt. */
 async function startWithA(heartbeatMode?: HeartbeatMode) {
-  const at = stubFolders({ ...souls, [ACTIVE_SOUL]: savedSoul("a", heartbeatMode) });
+  const at = stubFolders({
+    ...souls,
+    [ACTIVE_SOUL]: savedSoul("a", heartbeatMode),
+  });
   const session = new TestSession();
   expect(await session.prompt()).toEqual({ head: "a" });
   return { at, session };
@@ -151,14 +171,17 @@ describe("heartbeats after a compaction", () => {
     { mode: "full", count: 324, expected: [6, 18, 36, 108, 216, 324] },
     { mode: 1, count: 3, expected: [1, 2, 3] },
     { mode: 3, count: 9, expected: [3, 6, 9] },
-  ])("fall on the turns $expected with the mode $mode", async ({ mode, count, expected }) => {
-    const { session } = await startWithA(mode);
-    expect(await session.beats(8)).not.toEqual([]);
+  ])(
+    "fall on the turns $expected with the mode $mode",
+    async ({ mode, count, expected }) => {
+      const { session } = await startWithA(mode);
+      expect(await session.beats(8)).not.toEqual([]);
 
-    await session.compact();
+      await session.compact();
 
-    expect(await session.beats(count)).toEqual(expected);
-  });
+      expect(await session.beats(count)).toEqual(expected);
+    }
+  );
 
   it("count from the compaction when it comes before the activation turn", async () => {
     const { session } = await startWithA();
@@ -233,36 +256,60 @@ describe("a heartbeat on the last turn of a run", () => {
   it("comes with each prompt until a turn ends, because OMP can drop one", async () => {
     const session = await startWithDueBeat();
 
-    expect(await session.prompt({ isDropped: true })).toEqual({ head: "a", message: "Beat a" });
+    expect(await session.prompt({ isDropped: true })).toEqual({
+      head: "a",
+      message: "Beat a",
+    });
     expect(await session.prompt()).toEqual({ head: "a", message: "Beat a" });
     await session.lastTurn();
     expect(await session.prompt()).toEqual({ head: "a" });
   });
 
-  it.each<{ event: string; act: (session: TestSession) => unknown; message?: string }>([
-    { event: "/soul b", act: (session) => session.activate("b"), message: "soul b" },
-    { event: "/soul --clear", act: (session) => session.deactivate(), message: "no soul" },
-    { event: "/soul --heartbeat off", act: (session) => session.setHeartbeatMode("off") },
+  it.each<{
+    event: string;
+    act: (session: TestSession) => unknown;
+    message?: string;
+  }>([
+    {
+      event: "/soul b",
+      act: (session) => session.activate("b"),
+      message: "soul b",
+    },
+    {
+      event: "/soul --clear",
+      act: (session) => session.deactivate(),
+      message: "no soul",
+    },
+    {
+      event: "/soul --heartbeat off",
+      act: (session) => session.setHeartbeatMode("off"),
+    },
     { event: "a compaction", act: (session) => session.compact() },
     { event: "/clear", act: (session) => session.clear() },
     { event: "a new session", act: (session) => session.openNew() },
-  ])("is dropped by $event, also when a prompt has offered it", async ({ act, message }) => {
-    for (const isOffered of [false, true]) {
-      const session = await startWithDueBeat();
-      if (isOffered) await session.prompt({ isDropped: true });
+  ])(
+    "is dropped by $event, also when a prompt has offered it",
+    async ({ act, message }) => {
+      for (const isOffered of [false, true]) {
+        const session = await startWithDueBeat();
+        if (isOffered) await session.prompt({ isDropped: true });
 
-      await act(session);
+        await act(session);
 
-      expect(await session.prompt()).toEqual({ head: "a", message });
-      expect(await session.prompt()).toEqual({ head: "a" });
+        expect(await session.prompt()).toEqual({ head: "a", message });
+        expect(await session.prompt()).toEqual({ head: "a" });
+      }
     }
-  });
+  );
 });
 
 it.each([
   { reason: "at level 2", saved: savedSoul("a", 1, 2) },
   { reason: "with the mode off", saved: savedSoul("a", "off") },
-  { reason: "for a soul without heartbeat text", saved: savedSoul("silent", 1) },
+  {
+    reason: "for a soul without heartbeat text",
+    saved: savedSoul("silent", 1),
+  },
 ])("no heartbeat comes $reason", async ({ saved }) => {
   stubFolders({ ...souls, [ACTIVE_SOUL]: saved });
   const session = new TestSession();
@@ -301,27 +348,30 @@ describe("the head of a conversation", () => {
     { event: "a compaction between runs", act: (session) => session.compact() },
     { event: "/clear", act: (session) => session.clear() },
     { event: "a new session", act: (session) => session.openNew() },
-  ])("is the current soul after $event, and no message comes with it", async ({ act }) => {
-    const { session } = await startWithA();
-    await session.activate("b");
-    expect(await session.prompt()).toEqual({ head: "a", message: "soul b" });
-    await session.lastTurn();
+  ])(
+    "is the current soul after $event, and no message comes with it",
+    async ({ act }) => {
+      const { session } = await startWithA();
+      await session.activate("b");
+      expect(await session.prompt()).toEqual({ head: "a", message: "soul b" });
+      await session.lastTurn();
 
-    await act(session);
-    expect(await session.prompt()).toEqual({ head: "b" });
-    await session.lastTurn();
+      await act(session);
+      expect(await session.prompt()).toEqual({ head: "b" });
+      await session.lastTurn();
 
-    await act(session);
-    await session.activate("a");
-    expect(await session.prompt()).toEqual({ head: "a" });
-    await session.activate("b");
-    expect(await session.prompt()).toEqual({ head: "a", message: "soul b" });
-    await session.lastTurn();
+      await act(session);
+      await session.activate("a");
+      expect(await session.prompt()).toEqual({ head: "a" });
+      await session.activate("b");
+      expect(await session.prompt()).toEqual({ head: "a", message: "soul b" });
+      await session.lastTurn();
 
-    await act(session);
-    await session.deactivate();
-    expect(await session.prompt()).toEqual({});
-  });
+      await act(session);
+      await session.deactivate();
+      expect(await session.prompt()).toEqual({});
+    }
+  );
 
   it("follows the saved soul in a new session, and not after /clear", async () => {
     const { at, session } = await startWithA();
@@ -399,7 +449,7 @@ describe("a changed soul", () => {
     expect(session.branch.entries.at(-1)).toMatchObject({
       customType: "soulspec",
       content: expect.stringMatching(
-        /^<system-notice>\n.* replaces any persona .* system prompt.*\n<\/system-notice>\n\n\n\n── Personality\n\nPersona b$/,
+        /^<system-notice>\n.* replaces any persona .* system prompt.*\n<\/system-notice>\n\n\n\n── Personality\n\nPersona b$/
       ),
       display: false,
       details: { soul: "b", level: 3, prompt: promptOf("b") },
@@ -496,7 +546,10 @@ describe("a changed soul", () => {
 
     session.branch.entries.length = length;
 
-    expect(await session.prompt({ isDropped: true })).toEqual({ head: "a", message: "soul a" });
+    expect(await session.prompt({ isDropped: true })).toEqual({
+      head: "a",
+      message: "soul a",
+    });
     expect(await session.prompt()).toEqual({ head: "a", message: "soul a" });
     expect(await session.prompt()).toEqual({ head: "a", message: "Beat a" });
   });
@@ -527,14 +580,23 @@ describe("a changed soul", () => {
     expect(await session.prompt()).toEqual({ head: "a" });
   });
 
-  it.each([{ details: undefined }, { details: "Persona b" }, { details: { prompt: 5 } }])(
+  it.each([
+    { details: undefined },
+    { details: "Persona b" },
+    { details: { prompt: 5 } },
+  ])(
     "is sent again when the details of its message are $details",
     async ({ details }) => {
       const { session } = await startWithA();
-      session.branch.addMessage({ customType: "soulspec", content: "", display: false, details });
+      session.branch.addMessage({
+        customType: "soulspec",
+        content: "",
+        display: false,
+        details,
+      });
 
       expect(await session.prompt()).toEqual({ head: "a", message: "soul a" });
-    },
+    }
   );
 
   it("is sent again when OMP has cut a part of its message", async () => {
@@ -554,10 +616,18 @@ describe("a changed soul", () => {
     fs.rmSync(at(ACTIVE_SOUL));
     fs.mkdirSync(at(`${ACTIVE_SOUL}/folder`), { recursive: true });
 
-    await expect(session.activate("ghost")).rejects.toThrow('Soul "ghost" not found');
-    await expect(session.activate("b")).rejects.toThrow("Failed to save active soul");
-    await expect(session.setHeartbeatMode(1)).rejects.toThrow("Failed to save active soul");
-    await expect(session.deactivate()).rejects.toThrow("Failed to clear active soul");
+    await expect(session.activate("ghost")).rejects.toThrow(
+      'Soul "ghost" not found'
+    );
+    await expect(session.activate("b")).rejects.toThrow(
+      "Failed to save active soul"
+    );
+    await expect(session.setHeartbeatMode(1)).rejects.toThrow(
+      "Failed to save active soul"
+    );
+    await expect(session.deactivate()).rejects.toThrow(
+      "Failed to clear active soul"
+    );
 
     expect(await session.prompt()).toEqual({ head: "a" });
     expect(await session.beats(6)).toEqual([6]);
@@ -588,7 +658,10 @@ describe("a compaction after the soul has changed", () => {
   it("does not send it while it still goes with the prompt", async () => {
     const { session } = await startWithA();
     await session.activate("b");
-    expect(await session.prompt({ isDropped: true })).toEqual({ head: "a", message: "soul b" });
+    expect(await session.prompt({ isDropped: true })).toEqual({
+      head: "a",
+      message: "soul b",
+    });
 
     expect(await session.compact()).toBeUndefined();
   });
@@ -628,8 +701,14 @@ describe("a compaction after the soul has changed", () => {
     fields: (ids: { before: string; message: string; after: string }) => object;
     expected?: string;
   }>([
-    { kept: "keeps its message", fields: ({ before }) => ({ firstKeptEntryId: before }) },
-    { kept: "keeps it first", fields: ({ message }) => ({ firstKeptEntryId: message }) },
+    {
+      kept: "keeps its message",
+      fields: ({ before }) => ({ firstKeptEntryId: before }),
+    },
+    {
+      kept: "keeps it first",
+      fields: ({ message }) => ({ firstKeptEntryId: message }),
+    },
     {
       kept: "removes its message",
       fields: ({ after }) => ({ firstKeptEntryId: after }),
@@ -648,7 +727,12 @@ describe("a compaction after the soul has changed", () => {
       kept: "has replaced the kept entries too",
       fields: ({ before }) => ({
         firstKeptEntryId: before,
-        preserveData: { openaiRemoteCompaction: { provider: "openai", replacementHistory: [] } },
+        preserveData: {
+          openaiRemoteCompaction: {
+            provider: "openai",
+            replacementHistory: [],
+          },
+        },
       }),
       expected: "soul b",
     },
@@ -680,7 +764,9 @@ describe("the saved soul", () => {
   const startWithPersistence = async () => {
     stubFolders({ ...souls, [ACTIVE_SOUL]: savedSoul("a") });
     const { runtime } = createTestRuntime();
-    const persistence = await runtime.runPromise(ActiveSoulPersistence.use(Effect.succeed));
+    const persistence = await runtime.runPromise(
+      ActiveSoulPersistence.use(Effect.succeed)
+    );
     return { persistence, session: new TestSession(runtime) };
   };
 
@@ -719,10 +805,14 @@ describe("the saved soul", () => {
       display: false,
     });
 
-    await expect(session.prompt()).rejects.toThrow(/Failed to parse .*\/a\/soul\.json/);
+    await expect(session.prompt()).rejects.toThrow(
+      /Failed to parse .*\/a\/soul\.json/
+    );
     expect(await session.toolTurn()).toBeUndefined();
     expect(await session.compact()).toBeUndefined();
-    await expect(session.prompt()).rejects.toThrow(/Failed to parse .*\/a\/soul\.json/);
+    await expect(session.prompt()).rejects.toThrow(
+      /Failed to parse .*\/a\/soul\.json/
+    );
 
     fs.writeFileSync(at(manifest), soulFiles("a")[manifest]);
     expect(await session.prompt()).toEqual({ head: "a" });
@@ -733,7 +823,9 @@ describe("the saved soul", () => {
     const { persistence, session } = await startWithPersistence();
     const gate = Deferred.makeUnsafe<void>();
     const failure = Effect.fail(new FileSystemError({ message: "gone" }));
-    vi.spyOn(persistence, "load").mockReturnValue(Effect.andThen(Deferred.await(gate), failure));
+    vi.spyOn(persistence, "load").mockReturnValue(
+      Effect.andThen(Deferred.await(gate), failure)
+    );
 
     const prompt = session.prompt();
     const waiting = Promise.all([session.toolTurn(), session.compact()]);
@@ -752,7 +844,9 @@ describe("the saved soul", () => {
         outcome === "fails"
           ? Effect.fail(new FileSystemError({ message: "gone" }))
           : persistence.load();
-      vi.spyOn(persistence, "load").mockReturnValue(Deferred.await(gate).pipe(Effect.andThen(end)));
+      vi.spyOn(persistence, "load").mockReturnValue(
+        Deferred.await(gate).pipe(Effect.andThen(end))
+      );
 
       const prompt = session.prompt();
       await session.activate("b");
@@ -760,6 +854,6 @@ describe("the saved soul", () => {
 
       expect(await prompt).toEqual({ head: "b" });
       expect(await session.prompt()).toEqual({ head: "b" });
-    },
+    }
   );
 });

@@ -1,24 +1,24 @@
-# Rationale: tests/events.test.ts
+# Rationale: src/events.test.ts
 
 ## The tests run the whole extension
 
-`startHost` makes a temporary home folder with real soul files. Then it calls the entry `.pi/extensions/soul.ts` with the fake host from `tests/fake-host.ts`. The tests send events and commands as OMP does. They check what the user sees and what the model receives, and not which functions run inside.
+`startHost` makes a temporary home folder with real soul files. Then it calls the entry `.pi/extensions/soul.ts` with the fake host from `src/fake-host.test-utils.ts`. The tests send events and commands as OMP does. They check what the user sees and what the model receives, and not which functions run inside.
 
-The rules of the session state have their own tests in `tests/session-soul.test.ts`. What the real OMP does with the messages is the subject of `tests/host.test.ts`.
+The rules of the session state have their own tests in `src/session-soul.test.ts`. What the real OMP does with the messages is the subject of `test/host.test.ts`.
 
 ## Where the expected turn numbers come from
 
 `drive` runs a number of turns, and each of them calls a tool. Before a turn, it runs the `/soul` commands that the test names for it. It numbers the turns from 1. The heartbeat count starts later: the activation turn counts 0 ([ADR 0001](../adr/0001-heartbeat-anchors-to-activation.md)). So a soul that is activated before turn 7 gets its first `lite` heartbeat on turn 13.
 
-| What the test does                        | Heartbeats at these counts      | Expected turns      |
-| ----------------------------------------- | ------------------------------- | ------------------- |
-| Activates the soul before turn 7, `lite`  | 6                               | 13                  |
-| Activates it before turn 10, `lite`       | 6                               | 16                  |
-| Activates it before turn 1, `lite`        | 6, 12                           | 7, 13               |
-| Activates it before turn 1, `full`        | 6, 18, 36, 108, 216             | 7, 19, 37, 109, 217 |
-| Activates it before turn 1 and before 8   | 6, and 6 after the second start | 7, 14               |
-| Activates it before turn 1, every 4 turns | 4, 8, 12                        | 5, 9, 13            |
-| Activates it before turn 5, every 3 turns | 3, 6, 9                         | 8, 11, 14           |
+| What the test does | Heartbeats at these counts | Expected turns |
+| --- | --- | --- |
+| Activates the soul before turn 7, `lite` | 6 | 13 |
+| Activates it before turn 10, `lite` | 6 | 16 |
+| Activates it before turn 1, `lite` | 6, 12 | 7, 13 |
+| Activates it before turn 1, `full` | 6, 18, 36, 108, 216 | 7, 19, 37, 109, 217 |
+| Activates it before turn 1 and before 8 | 6, and 6 after the second start | 7, 14 |
+| Activates it before turn 1, every 4 turns | 4, 8, 12 | 5, 9, 13 |
+| Activates it before turn 5, every 3 turns | 3, 6, 9 | 8, 11, 14 |
 
 The second row is the case of issue #1. An older version sent no heartbeat for the rest of a session when no soul was active on turn 6.
 

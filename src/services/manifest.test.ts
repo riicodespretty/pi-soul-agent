@@ -1,7 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Effect } from "effect";
-import { parseManifest } from "../src/services/soul-fs";
-import { createTestRuntime, manifestWith } from "./helpers";
+
+import { createTestRuntime, manifestWith } from "../folders.test-utils";
+import { parseManifest } from "./soul-fs";
 
 const FILE = "zen/soul.json";
 
@@ -9,17 +10,17 @@ const FILE = "zen/soul.json";
 const decode = async (manifest: unknown) => {
   const { logger, runtime } = createTestRuntime();
   const decoded = await runtime.runPromise(
-    parseManifest(JSON.parse(JSON.stringify(manifest)), FILE),
+    parseManifest(JSON.parse(JSON.stringify(manifest)), FILE)
   );
   return { manifest: decoded, warnings: logger.warn.mock.calls };
 };
 
 const errorOf = (manifest: unknown) =>
   Effect.runPromise(
-    parseManifest(manifest, FILE).pipe(
+    parseManifest(JSON.parse(JSON.stringify(manifest)), FILE).pipe(
       Effect.flip,
-      Effect.map(({ message }) => message),
-    ),
+      Effect.map(({ message }) => message)
+    )
   );
 
 const ignored = (place: string, reason: string) => [
@@ -63,16 +64,25 @@ describe("the paths of a manifest", () => {
       .join("");
 
   it.each([
-    ...TEXT_FILE_FIELDS.map((field) => ({ field, expected: "a path inside the soul folder" })),
-    { field: "files.avatar", expected: "a path inside the soul folder or an https:// URL" },
-  ])("must stay inside the soul folder in $field", async ({ field, expected }) => {
-    for (const path of HOSTILE_PATHS) {
-      expect([path, await errorOf(manifestWith(field, path))]).toEqual([
-        path,
-        `Failed to parse ${FILE}: Expected ${expected}\n  at ${quote(field)}`,
-      ]);
+    ...TEXT_FILE_FIELDS.map((field) => ({
+      field,
+      expected: "a path inside the soul folder",
+    })),
+    {
+      field: "files.avatar",
+      expected: "a path inside the soul folder or an https:// URL",
+    },
+  ])(
+    "must stay inside the soul folder in $field",
+    async ({ field, expected }) => {
+      for (const path of HOSTILE_PATHS) {
+        expect([path, await errorOf(manifestWith(field, path))]).toEqual([
+          path,
+          `Failed to parse ${FILE}: Expected ${expected}\n  at ${quote(field)}`,
+        ]);
+      }
     }
-  });
+  );
 
   it.each([...TEXT_FILE_FIELDS, "files.avatar"])(
     "may be any other relative path in %s",
@@ -94,7 +104,7 @@ describe("the paths of a manifest", () => {
         expect(manifest).toHaveProperty(field, path);
         expect(warnings).toEqual([]);
       }
-    },
+    }
   );
 
   it.each([...TEXT_FILE_FIELDS.slice(1), "files.avatar"])(
@@ -104,13 +114,15 @@ describe("the paths of a manifest", () => {
 
       expect(manifest).not.toHaveProperty(field);
       expect(warnings).toEqual([]);
-    },
+    }
   );
 
   it("have SOUL.md as the default of files.soul", async () => {
     expect((await decode({})).manifest.files.soul).toBe("SOUL.md");
     expect((await decode({ files: {} })).manifest.files.soul).toBe("SOUL.md");
-    expect((await decode({ files: { soul: "" } })).manifest.files.soul).toBe("SOUL.md");
+    expect((await decode({ files: { soul: "" } })).manifest.files.soul).toBe(
+      "SOUL.md"
+    );
   });
 });
 
@@ -121,7 +133,9 @@ describe("files.avatar", () => {
       "HTTPS://EXAMPLE.COM/face.png",
       "https://example.com/a/../face.png",
     ]) {
-      expect((await decode({ files: { avatar } })).manifest.files.avatar).toBe(avatar);
+      expect((await decode({ files: { avatar } })).manifest.files.avatar).toBe(
+        avatar
+      );
     }
   });
 
@@ -139,7 +153,7 @@ describe("files.avatar", () => {
     "../a.png",
   ])("must not be %s", async (avatar) => {
     expect(await errorOf({ files: { avatar } })).toBe(
-      `Failed to parse ${FILE}: Expected a path inside the soul folder or an https:// URL\n  at ["files"]["avatar"]`,
+      `Failed to parse ${FILE}: Expected a path inside the soul folder or an https:// URL\n  at ["files"]["avatar"]`
     );
   });
 
@@ -149,7 +163,9 @@ describe("files.avatar", () => {
 
     expect(await altOf({ avatar: "face.png" })).toBe("Zen");
     expect(await altOf({ avatar: "face.png", avatarAlt: "" })).toBe("Zen");
-    expect(await altOf({ avatar: "face.png", avatarAlt: "A calm face" })).toBe("A calm face");
+    expect(await altOf({ avatar: "face.png", avatarAlt: "A calm face" })).toBe(
+      "A calm face"
+    );
   });
 });
 
@@ -162,15 +178,24 @@ describe("the fields of SoulSpec 0.5 to 0.6", () => {
     expect((await decode({ author })).manifest.author).toEqual(author);
   });
 
-  it.each(["virtual", "embodied", "hybrid", "indoor", "outdoor", "mixed", "any"])(
-    "accept the environment %s",
-    async (environment) => {
-      expect((await decode({ environment })).manifest.environment).toBe(environment);
-    },
-  );
+  it.each([
+    "virtual",
+    "embodied",
+    "hybrid",
+    "indoor",
+    "outdoor",
+    "mixed",
+    "any",
+  ])("accept the environment %s", async (environment) => {
+    expect((await decode({ environment })).manifest.environment).toBe(
+      environment
+    );
+  });
 
   it("do not accept another environment, because the safety laws depend on it", async () => {
-    expect(await errorOf({ environment: "physical" })).toMatch(/\["environment"\]$/);
+    expect(await errorOf({ environment: "physical" })).toMatch(
+      /\["environment"\]$/
+    );
   });
 
   it.each([
@@ -178,20 +203,29 @@ describe("the fields of SoulSpec 0.5 to 0.6", () => {
     { given: "voice", modes: ["voice"] },
     { given: "multimodal", modes: ["multimodal"] },
     { given: ["text", "voice"], modes: ["text", "voice"] },
-    { given: ["touch-screen", "haptic", "gesture"], modes: ["touch-screen", "haptic", "gesture"] },
+    {
+      given: ["touch-screen", "haptic", "gesture"],
+      modes: ["touch-screen", "haptic", "gesture"],
+    },
     { given: [], modes: ["text"] },
-  ])("give the interaction mode $given as the list $modes", async ({ given, modes }) => {
-    const { manifest, warnings } = await decode({ interactionMode: given });
+  ])(
+    "give the interaction mode $given as the list $modes",
+    async ({ given, modes }) => {
+      const { manifest, warnings } = await decode({ interactionMode: given });
 
-    expect(manifest.interactionMode).toEqual(modes);
-    expect(warnings).toEqual([]);
-  });
+      expect(manifest.interactionMode).toEqual(modes);
+      expect(warnings).toEqual([]);
+    }
+  );
 
   it("state about hardware and physical safety only what the manifest states", async () => {
     const stated = [
       {},
       { hardwareConstraints: {}, safety: { physical: {} } },
-      { hardwareConstraints: { battery: false }, safety: { physical: { maxSpeed: "1.0 m/s" } } },
+      {
+        hardwareConstraints: { battery: false },
+        safety: { physical: { maxSpeed: "1.0 m/s" } },
+      },
       {
         hardwareConstraints: {
           hasDisplay: true,
@@ -220,7 +254,10 @@ describe("the fields of SoulSpec 0.5 to 0.6", () => {
     ];
 
     for (const { hardwareConstraints, safety } of stated) {
-      const { manifest, warnings } = await decode({ hardwareConstraints, safety });
+      const { manifest, warnings } = await decode({
+        hardwareConstraints,
+        safety,
+      });
 
       expect(manifest.hardwareConstraints).toEqual(hardwareConstraints);
       expect(manifest.safety?.physical).toEqual(safety?.physical);
@@ -283,7 +320,12 @@ describe("safety.laws", () => {
 
     expect(manifest.safety?.laws).toEqual([
       { priority: 0, rule: "First of two", enforcement: "hard", scope: "all" },
-      { priority: 0, rule: "Second of two", enforcement: "hard", scope: "operator" },
+      {
+        priority: 0,
+        rule: "Second of two",
+        enforcement: "hard",
+        scope: "operator",
+      },
       { priority: 2, rule: "Second", enforcement: "soft", scope: "self" },
       { priority: 10, rule: "Tenth", enforcement: "hard", scope: "all" },
     ]);
@@ -311,8 +353,16 @@ describe("safety.laws", () => {
   });
 
   it.each([
-    { fault: "no rule", law: { priority: 1 }, reason: 'Missing key\n  at ["rule"]' },
-    { fault: "no priority", law: { rule: "Hi" }, reason: 'Missing key\n  at ["priority"]' },
+    {
+      fault: "no rule",
+      law: { priority: 1 },
+      reason: 'Missing key\n  at ["rule"]',
+    },
+    {
+      fault: "no priority",
+      law: { rule: "Hi" },
+      reason: 'Missing key\n  at ["priority"]',
+    },
     {
       fault: "an empty rule",
       law: { priority: 1, rule: "" },
@@ -342,49 +392,106 @@ describe("safety.laws", () => {
     { fault: "null in its place", law: null, reason: "Expected object" },
   ])("drop a law with $fault, and keep the others", async ({ law, reason }) => {
     const { manifest, warnings } = await decode({
-      safety: { laws: [{ priority: 3, rule: "Stay" }, law, { priority: 2, rule: "Stay too" }] },
+      safety: {
+        laws: [
+          { priority: 3, rule: "Stay" },
+          law,
+          { priority: 2, rule: "Stay too" },
+        ],
+      },
     });
 
-    expect(manifest.safety?.laws.map(({ rule }) => rule)).toEqual(["Stay too", "Stay"]);
+    expect(manifest.safety?.laws.map(({ rule }) => rule)).toEqual([
+      "Stay too",
+      "Stay",
+    ]);
     expect(warnings).toEqual([ignored("safety.laws[1]", reason)]);
   });
 });
 
 describe("an odd value in a field that 1.2.1 did not read", () => {
   it.each([
-    { field: "type", odd: "robot", reason: 'Expected "persona" | "pack"', left: "persona" },
+    {
+      field: "type",
+      odd: "robot",
+      reason: 'Expected "persona" | "pack"',
+      left: "persona",
+    },
     { field: "includes", odd: ["skills"], reason: "Expected object" },
     { field: "memory", odd: true, reason: "Expected object" },
     { field: "rules", odd: null, reason: "Expected object" },
     { field: "registry", odd: "listed", reason: "Expected object" },
     { field: "files.rules", odd: true, reason: "Expected string" },
-    { field: "files.avatarAlt", odd: 5, reason: "Expected string", left: "Unknown" },
+    {
+      field: "files.avatarAlt",
+      odd: 5,
+      reason: "Expected string",
+      left: "Unknown",
+    },
     { field: "hardwareConstraints.compute", odd: 8, reason: "Expected string" },
-    { field: "hardwareConstraints.battery", odd: "yes", reason: "Expected boolean" },
-    { field: "hardwareConstraints.sensors", odd: "lidar", reason: "Expected array" },
-    { field: "hardwareConstraints.actuators", odd: {}, reason: "Expected array" },
-    { field: "safety.physical.emergencyStop", odd: "yes", reason: "Expected boolean" },
-    { field: "safety.physical.collisionAvoidance", odd: 1, reason: "Expected boolean" },
-    { field: "safety.physical.softExterior", odd: null, reason: "Expected boolean" },
-    { field: "safety.laws", odd: "Be kind", reason: "Expected array", left: [] },
+    {
+      field: "hardwareConstraints.battery",
+      odd: "yes",
+      reason: "Expected boolean",
+    },
+    {
+      field: "hardwareConstraints.sensors",
+      odd: "lidar",
+      reason: "Expected array",
+    },
+    {
+      field: "hardwareConstraints.actuators",
+      odd: {},
+      reason: "Expected array",
+    },
+    {
+      field: "safety.physical.emergencyStop",
+      odd: "yes",
+      reason: "Expected boolean",
+    },
+    {
+      field: "safety.physical.collisionAvoidance",
+      odd: 1,
+      reason: "Expected boolean",
+    },
+    {
+      field: "safety.physical.softExterior",
+      odd: null,
+      reason: "Expected boolean",
+    },
+    {
+      field: "safety.laws",
+      odd: "Be kind",
+      reason: "Expected array",
+      left: [],
+    },
     { field: "sensors", odd: ["lidar"], reason: "Expected object", left: {} },
     { field: "actuators", odd: "wheels", reason: "Expected object", left: {} },
-  ])("is dropped and logged in $field", async ({ field, odd, reason, left }) => {
-    const { manifest, warnings } = await decode(manifestWith(field, odd));
+  ])(
+    "is dropped and logged in $field",
+    async ({ field, odd, reason, left }) => {
+      const { manifest, warnings } = await decode(manifestWith(field, odd));
 
-    if (left) expect(manifest).toHaveProperty(field, left);
-    else expect(manifest).not.toHaveProperty(field);
-    expect(warnings).toEqual([ignored(field, reason)]);
-  });
+      if (left) expect(manifest).toHaveProperty(field, left);
+      else expect(manifest).not.toHaveProperty(field);
+      expect(warnings).toEqual([ignored(field, reason)]);
+    }
+  );
 
   it("is dropped from a list, and the other items stay", async () => {
     const { manifest, warnings } = await decode({
       interactionMode: ["telepathy", "voice", 5],
-      hardwareConstraints: { sensors: ["lidar", 5], actuators: [null, "wheels"] },
+      hardwareConstraints: {
+        sensors: ["lidar", 5],
+        actuators: [null, "wheels"],
+      },
     });
 
     expect(manifest.interactionMode).toEqual(["voice"]);
-    expect(manifest.hardwareConstraints).toEqual({ sensors: ["lidar"], actuators: ["wheels"] });
+    expect(manifest.hardwareConstraints).toEqual({
+      sensors: ["lidar"],
+      actuators: ["wheels"],
+    });
     expect(warnings.map(([text]) => text.split(": ")[0])).toEqual([
       "[manifest] Ignored interactionMode[0]",
       "[manifest] Ignored interactionMode[2]",
@@ -412,8 +519,10 @@ describe("an odd value in a field that 1.2.1 did not read", () => {
       const { manifest, warnings } = await decode({ interactionMode });
 
       expect(manifest.interactionMode).toEqual(["text"]);
-      expect(warnings).toEqual([[expect.stringContaining("interactionMode[0]"), { file: FILE }]]);
-    },
+      expect(warnings).toEqual([
+        [expect.stringContaining("interactionMode[0]"), { file: FILE }],
+      ]);
+    }
   );
 
   it("never stops a soul, whatever it is", async () => {
@@ -437,7 +546,21 @@ describe("an odd value in a field that 1.2.1 did not read", () => {
       "sensors.lidar",
       "actuators.arm",
     ];
-    const values = [null, true, 0, -1.5, 1e300, "", "text", [], [null], [[]], [{}], {}, { a: [] }];
+    const values = [
+      null,
+      true,
+      0,
+      -1.5,
+      1e300,
+      "",
+      "text",
+      [],
+      [null],
+      [[]],
+      [{}],
+      {},
+      { a: [] },
+    ];
 
     for (const field of fields) {
       for (const value of values) {

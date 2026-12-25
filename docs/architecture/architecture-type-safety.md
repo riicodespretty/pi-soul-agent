@@ -14,7 +14,7 @@ No tool checks this rule. Reviewers do.
 
 **An object literal: use `satisfies`, or give the variable or the function a type.** Both check the literal. A cast does not.
 
-- `scenarios` in `tests/host/harness.ts` ends with `satisfies Record<string, Scenario>`. TypeScript checks each scenario and still knows the names of all of them.
+- `scenarios` in `test/host/harness.ts` ends with `satisfies Record<string, Scenario>`. TypeScript checks each scenario and still knows the names of all of them.
 - `takeBeat` in `src/session-soul.ts` names its return type.
 
 **A caught error: keep it `unknown`.** A program can throw any value.
@@ -27,4 +27,4 @@ No tool checks this rule. Reviewers do.
 ## Where a cast is fine
 
 - **`as const`** makes the type of a literal exact. It claims nothing that is not there.
-- **Test doubles for OMP.** `tests/fake-host.ts` implements only the few parts of OMP's interface that the plugin uses. TypeScript would ask for all of them, so the file has some casts from `unknown`. Keep them in this one file. The tests in real OMP sessions show that the real host behaves the same way.
+- **Test doubles for OMP.** `src/fake-host.test-utils.ts` implements only the few parts of OMP's interface that the plugin uses. TypeScript would ask for all of them, so the file has some casts from `unknown`. Keep them in this one file. The tests in real OMP sessions show that the real host behaves the same way.
