@@ -38,7 +38,7 @@ Then restart OMP.
 Run the same command again and restart OMP. To stay on one version, add its tag:
 
 ```bash
-omp plugin install git:github.com/riicodespretty/pi-soul-agent#v1.2.1
+omp plugin install git:github.com/riicodespretty/pi-soul-agent#v2.0.0
 ```
 
 Older versions behave differently, so read the README of the tag that you install.
