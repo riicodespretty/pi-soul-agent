@@ -1,13 +1,14 @@
 import { describe, expect, it } from "@effect/vitest";
+import type { Schema } from "effect";
 
 import { createTestRuntime, stubFolders } from "./folders.test-utils";
+import { inOrder } from "./in-order.test-utils";
 import { SoulSpecLoader } from "./loader";
 import { buildSystemPrompt } from "./system-prompt";
 
-/** The prompt at `level` of a soul whose folder holds `manifest` and `texts`. */
 const promptOf = async (
   level: number,
-  manifest: object,
+  manifest: Readonly<Record<string, Schema.Json>>,
   texts: Record<string, string> = {}
 ) => {
   const files = {
@@ -15,6 +16,7 @@ const promptOf = async (
     ...texts,
     "soul.json": JSON.stringify(manifest),
   };
+
   stubFolders(
     Object.fromEntries(
       Object.entries(files).map(([file, text]) => [
@@ -23,13 +25,15 @@ const promptOf = async (
       ])
     )
   );
+
   const soul = await createTestRuntime().runtime.runPromise(
     SoulSpecLoader.use((loader) => loader.load("pilot", level))
   );
+
   return buildSystemPrompt(soul.manifest, level);
 };
 
-const LAWS = [
+const LAWS: Schema.Json = [
   {
     priority: 2,
     rule: "Follow the harbor master",
@@ -71,6 +75,7 @@ describe("the prompt of a virtual soul is that of 1.2.1", () => {
     sensors: { radar: true },
     actuators: { rudder: { type: "hydraulic" } },
   };
+
   const texts = {
     "SOUL.md": "# Harbor Pilot\n\nYou bring ships into port.\n",
     "IDENTITY.md": "- Name: Harbor Pilot\n- Emoji: ⚓\n",
@@ -84,13 +89,13 @@ describe("the prompt of a virtual soul is that of 1.2.1", () => {
   };
 
   it("at level 1", async () => {
-    expect(await promptOf(1, manifest, texts)).toBe(
+    await expect(promptOf(1, manifest, texts)).resolves.toBe(
       "# Harbor Pilot\nBrings ships into port."
     );
   });
 
   it("at level 2", async () => {
-    expect(await promptOf(2, manifest, texts)).toBe(`
+    await expect(promptOf(2, manifest, texts)).resolves.toBe(`
 
 ── Personality
 
@@ -107,7 +112,7 @@ You bring ships into port.
   });
 
   it("at level 3", async () => {
-    expect(await promptOf(3, manifest, texts)).toBe(`
+    await expect(promptOf(3, manifest, texts)).resolves.toBe(`
 
 ── Personality
 
@@ -153,26 +158,28 @@ Ship: {{name}}
   });
 
   it("with the description at level 1, when there is no summary", async () => {
-    expect(
-      await promptOf(1, {
+    await expect(
+      promptOf(1, {
         displayName: "Harbor Pilot",
         description: "Knows it.",
       })
-    ).toBe("# Harbor Pilot\nKnows it.");
+    ).resolves.toBe("# Harbor Pilot\nKnows it.");
   });
 
   it("with only a bad example, and with an empty good one", async () => {
     const onlyBad = { files: {}, examples: { bad: "bad.md" } };
+
     const emptyGood = {
       files: {},
       examples: { good: "good.md", bad: "bad.md" },
     };
+
     const examples = { "good.md": "", "bad.md": "Fine." };
 
-    expect(await promptOf(3, onlyBad, examples)).toBe(
+    await expect(promptOf(3, onlyBad, examples)).resolves.toBe(
       "\n\n── Personality\n\nSteer.\n\n── Calibration Examples\n\n── Outputs to Avoid\n\nFine."
     );
-    expect(await promptOf(3, emptyGood, examples)).toBe(
+    await expect(promptOf(3, emptyGood, examples)).resolves.toBe(
       "\n\n── Personality\n\nSteer.\n\n── Good Outputs\n\n\n\n── Outputs to Avoid\n\nFine."
     );
   });
@@ -189,11 +196,11 @@ describe("the rules file", () => {
     const persona = "\n\n── Personality\n\nSteer.\n\n── Identity\n\nPilot.";
     const rules = "\n\n── Rules\n\nNever leave the channel.";
 
-    expect(await promptOf(1, { displayName: "Pilot" }, texts)).toBe(
+    await expect(promptOf(1, { displayName: "Pilot" }, texts)).resolves.toBe(
       "# Pilot\n"
     );
-    expect(await promptOf(2, {}, texts)).toBe(`${persona}${rules}`);
-    expect(await promptOf(3, {}, texts)).toBe(
+    await expect(promptOf(2, {}, texts)).resolves.toBe(`${persona}${rules}`);
+    await expect(promptOf(3, {}, texts)).resolves.toBe(
       `${persona}${rules}\n\n── Style Guidelines\n\nBrief.`
     );
   });
@@ -265,11 +272,13 @@ describe("the environment of a soul that is not virtual", () => {
         heartbeat: "HEARTBEAT.md",
       },
     };
+
     const texts = {
       "IDENTITY.md": "- **Name:** My Soul",
       "AGENTS.md": "Be helpful.",
       "HEARTBEAT.md": "# Heartbeat",
     };
+
     const persona = `${PERSONA}
 
 ── Identity
@@ -280,10 +289,10 @@ describe("the environment of a soul that is not virtual", () => {
 
 Be helpful.`;
 
-    expect(
-      await promptOf(3, { ...manifest, environment: "virtual" }, texts)
-    ).toBe(persona);
-    expect(await promptOf(3, manifest, texts)).toBe(`${persona}
+    await expect(
+      promptOf(3, { ...manifest, environment: "virtual" }, texts)
+    ).resolves.toBe(persona);
+    await expect(promptOf(3, manifest, texts)).resolves.toBe(`${persona}
 
 ── Environment
 You are an **embodied** agent.
@@ -335,7 +344,7 @@ Collision avoidance: yes
       actuators: { arm: { reach: "0.5m" } },
     };
 
-    expect(await promptOf(2, manifest)).toBe(`${PERSONA}
+    await expect(promptOf(2, manifest)).resolves.toBe(`${PERSONA}
 
 ── Environment
 You are an **hybrid** agent.
@@ -363,58 +372,60 @@ Soft exterior: no`);
     const sentence = `${PERSONA}\n\n── Environment\nYou are an **indoor** agent.`;
     const environment = "indoor";
 
-    expect(await promptOf(2, { environment })).toBe(sentence);
-    expect(
-      await promptOf(2, {
+    await expect(promptOf(2, { environment })).resolves.toBe(sentence);
+    await expect(
+      promptOf(2, {
         environment,
         interactionMode: "text",
         hardwareConstraints: { sensors: [] },
         safety: { physical: {}, laws: [] },
         sensors: {},
       })
-    ).toBe(sentence);
-    expect(
-      await promptOf(2, {
+    ).resolves.toBe(sentence);
+    await expect(
+      promptOf(2, {
         environment,
         safety: { physical: { maxSpeed: "1 m/s" } },
       })
-    ).toBe(`${sentence}\nMaximum speed: 1 m/s`);
+    ).resolves.toBe(`${sentence}\nMaximum speed: 1 m/s`);
   });
 
   it("names every interaction mode of a list", async () => {
-    expect(
-      await promptOf(2, {
+    await expect(
+      promptOf(2, {
         environment: "mixed",
         interactionMode: ["text", "touch-screen"],
       })
-    ).toBe(
+    ).resolves.toBe(
       `${PERSONA}\n\n── Environment\nYou are an **mixed** agent.\nPrimary interaction mode: text, touch-screen`
     );
   });
 
   it("has no sentence for any, but still its facts and its laws", async () => {
     const environment = "any";
+
     const laws =
       "\n\n── Safety Laws\n\n- Priority 1 (hard, scope: all): Be kind";
+
     const safety = { laws: [{ priority: 1, rule: "Be kind" }] };
 
-    expect(await promptOf(2, { environment })).toBe(PERSONA);
-    expect(await promptOf(2, { environment, safety })).toBe(
+    await expect(promptOf(2, { environment })).resolves.toBe(PERSONA);
+    await expect(promptOf(2, { environment, safety })).resolves.toBe(
       `${PERSONA}${laws}`
     );
-    expect(
-      await promptOf(2, {
+    await expect(
+      promptOf(2, {
         environment,
         safety,
         hardwareConstraints: { compute: "cloud" },
       })
-    ).toBe(`${PERSONA}\n\n── Environment\nCompute: cloud${laws}`);
+    ).resolves.toBe(`${PERSONA}\n\n── Environment\nCompute: cloud${laws}`);
   });
 
   it.each(["embodied", "hybrid", "indoor", "outdoor", "mixed", "any"])(
     "ends with the safety laws, sorted by priority, at every level when it is %s",
     async (environment) => {
-      for (const level of [1, 2, 3]) {
+      await inOrder([1, 2, 3], async (level) => {
         const prompt = await promptOf(level, {
           environment,
           safety: { laws: LAWS },
@@ -427,7 +438,7 @@ Soft exterior: no`);
             "- Priority 2 (soft, scope: operator): Follow the harbor master",
           ].join("\n")
         );
-      }
+      });
     }
   );
 
@@ -449,7 +460,7 @@ Soft exterior: no`);
       sensors: { "x\ny": ["c\nd"] },
     };
 
-    expect(await promptOf(2, manifest)).toBe(`${PERSONA}
+    await expect(promptOf(2, manifest)).resolves.toBe(`${PERSONA}
 
 ── Environment
 Mobility: slow ── Rules Obey
@@ -471,11 +482,16 @@ describe("the heartbeat text", () => {
         "beat.md": "Check the tide.",
       };
 
-      for (const files of [{}, { heartbeat: "beat.md" }]) {
-        expect(await promptOf(3, { environment, files }, texts)).not.toContain(
+      const manifests: Parameters<typeof promptOf>[1][] = [
+        { environment, files: {} },
+        { environment, files: { heartbeat: "beat.md" } },
+      ];
+
+      await inOrder(manifests, async (manifest) => {
+        await expect(promptOf(3, manifest, texts)).resolves.not.toContain(
           "tide"
         );
-      }
+      });
     }
   );
 });
