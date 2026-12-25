@@ -1,19 +1,16 @@
-import { Effect } from "effect";
-import { FileSystem } from "@effect/platform";
-import { SystemError } from "@effect/platform/Error";
-import { layer as NodePathLayer } from "@effect/platform-node/NodePath";
-import { SOUL_SEARCH_PATHS } from "../src/loader";
-import { expandHome, parseManifest } from "../src/services/soul-fs";
-import type { DeepPartial, SoulFiles, SoulManifest, SoulManifestData } from "../src/types";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { onTestFinished, vi } from "vitest";
+import { makeRuntime } from "../src/runtime";
+import type { SoulManifestData } from "../src/types";
 
-export type MockSoulManifest = DeepPartial<SoulManifestData> & {
-  readonly name: string;
-  readonly soulPath?: string;
-  readonly contents?: Record<string, string>;
-};
+// NOTE: a test that maps no folders must not reach the souls of the user.
+vi.stubEnv("HOME", "/nonexistent");
 
 export const DEFAULT_SOURCE: SoulManifestData = {
   specVersion: "0.5",
+  type: "persona",
   name: "senior-devops-engineer",
   displayName: "Senior DevOps Engineer",
   version: "1.0.0",
@@ -55,95 +52,47 @@ export const DEFAULT_SOURCE: SoulManifestData = {
   deprecated: false,
   repository: "https://github.com/clawsouls/souls",
   environment: "virtual",
-  interactionMode: "text",
+  interactionMode: ["text"],
   sensors: {},
   actuators: {},
 };
 
-export const MOCK_SOUL_MANIFEST: SoulManifest = parseManifest(DEFAULT_SOURCE);
+/** A manifest that holds only `value`, at a place such as `files.soul`. */
+export const manifestWith = (place: string, value: unknown) =>
+  place.split(".").reduceRight((inner, key) => ({ [key]: inner }), value);
 
-const enoent = (method: string, path: string) =>
-  new SystemError({
-    module: "FileSystem",
-    method,
-    reason: "NotFound",
-    description: "No such file or directory",
-    pathOrDescriptor: path,
-  });
-
-export function createMockFsLayer(souls: MockSoulManifest[] = [MOCK_SOUL_MANIFEST]) {
-  const expand = (p: string) => Effect.runSync(Effect.provide(expandHome(p), NodePathLayer));
-
-  const dirs: Record<string, string[]> = {};
-  for (const p of SOUL_SEARCH_PATHS) dirs[expand(p)] = [];
-  const mkdir = (p: string) => (dirs[p] ??= []);
-
-  const fileSystem: Record<string, string> = {};
-
-  for (const soul of souls) {
-    const { soulPath, contents, ...manifestFields } = soul;
-    const merged: MockSoulManifest = {
-      ...DEFAULT_SOURCE,
-      ...manifestFields,
-    };
-    const soulName = merged.name;
-    const baseDir = soulPath ?? expand(SOUL_SEARCH_PATHS[0]);
-    const soulDir = `${baseDir}/${soulName}`;
-
-    mkdir(baseDir).push(soulName);
-    mkdir(soulDir);
-
-    // Write soul.json
-    fileSystem[`${soulDir}/soul.json`] = JSON.stringify(merged);
-
-    // Auto-create content files from manifest.files entries (empty content)
-    const mf = merged.files;
-    if (mf) {
-      (Object.keys(mf) as Array<keyof SoulFiles>).forEach((key) => {
-        const path = mf[key];
-        if (path) fileSystem[`${soulDir}/${path}`] = "";
-      });
-    }
-    const examples = merged.examples;
-    if (examples) {
-      if (examples.good) fileSystem[`${soulDir}/${examples.good}`] = "";
-      if (examples.bad) fileSystem[`${soulDir}/${examples.bad}`] = "";
-    }
-    if (contents) {
-      for (const [path, body] of Object.entries(contents)) {
-        fileSystem[`${soulDir}/${path}`] = body;
-      }
-    }
+/**
+ * Maps the home folder and the working folder to new temporary folders until the test ends.
+ * They hold only `files`: the text of each file by its path, which starts with `~/` or is
+ * relative to the working folder. Returns a function that gives the real path of such a path.
+ */
+export function stubFolders(files: Record<string, string> = {}) {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pi-soul-agent-")));
+  const home = path.join(root, "home");
+  const cwd = path.join(root, "project");
+  const at = (file: string) =>
+    file.startsWith("~/") ? path.join(home, file.slice(2)) : path.join(cwd, file);
+  fs.mkdirSync(home);
+  fs.mkdirSync(cwd);
+  for (const [file, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(at(file)), { recursive: true });
+    fs.writeFileSync(at(file), text);
   }
 
-  // 3. Writable storage for runtime writes (e.g. persistence files)
-  const writableFs: Record<string, string> = {};
-
-  // 4. Helper: check existence across all stores
-  const existsInMock = (path: string) => path in dirs || path in fileSystem || path in writableFs;
-
-  // 5. Build the layer
-  return FileSystem.layerNoop({
-    exists: (path) => Effect.succeed(existsInMock(path)),
-    readFileString: (path) => {
-      if (path in writableFs) return Effect.succeed(writableFs[path]);
-      if (path in fileSystem) return Effect.succeed(fileSystem[path]);
-      return Effect.fail(enoent("readFileString", path));
-    },
-    readDirectory: (path) => {
-      const c = dirs[path];
-      if (c !== undefined) return Effect.succeed([...c]);
-      return Effect.fail(enoent("readDirectory", path));
-    },
-    makeDirectory: (_path: string, _options?: { readonly recursive?: boolean }) =>
-      Effect.succeed(undefined),
-    writeFileString: (path: string, content: string) =>
-      Effect.sync(() => {
-        writableFs[path] = content;
-      }),
-    remove: (path: string) =>
-      Effect.sync(() => {
-        delete writableFs[path];
-      }),
+  const previousHome = process.env.HOME;
+  const previousCwd = process.cwd();
+  vi.stubEnv("HOME", home);
+  process.chdir(cwd);
+  onTestFinished(() => {
+    vi.stubEnv("HOME", previousHome);
+    process.chdir(previousCwd);
+    fs.rmSync(root, { recursive: true, force: true });
   });
+  return at;
+}
+
+/** The services of one extension instance over the real file system. `logger` records its calls. */
+export function createTestRuntime() {
+  const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+  return { logger, runtime: makeRuntime(logger) };
 }

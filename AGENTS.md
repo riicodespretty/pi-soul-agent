@@ -6,62 +6,132 @@ This project is using Vite+, a unified toolchain built on top of Vite, Rolldown,
 
 Docs are local at `node_modules/vite-plus/docs` or online at https://viteplus.dev/guide/.
 
+## Built-in Commands vs Scripts
+
+`vp <name>` runs a built-in command. `vp run <name>` runs a `package.json` script or a `vite.config.ts` task. Scripts cannot overwrite built-ins, so `vp dev` and `vp run dev` may do different things. Check `package.json` and `vite.config.ts` first, and run `vp run <name>` when the project defines a script or task with that name.
+
+## Imports
+
+Import `defineConfig` from `vite-plus` in `vite.config.ts`. Import test APIs (`describe`, `it`/`test`, `expect`, `vi`, hooks) from `vite-plus/test`, not from `vitest` or `@jest/globals`. A single `vite-plus` install provides them; `vp test` resolves its bundled Vitest 5 even if `vitest` is not in `package.json`, so run `tsc` and `vp lint` to catch leftover `vitest` imports that npm hoisting masks.
+
+- Keep test configuration in the `test` block of `vite.config.ts` and remove `vitest.config.*` — Vitest loads `vitest.config.*` before `vite.config.ts` and ignores `test` settings in `vite.config.ts` while it exists.
+- Custom matchers (`expect.extend`): declare methods directly on `interface Matchers<R extends void | Promise<void> = void | Promise<void>, T = unknown>` inside `declare module 'vite-plus/test'` with `import 'vite-plus/test'`. Keeping `declare module 'vitest'` requires a direct `vitest` dependency pinned to Vite+'s exact bundled version. Return `R` for synchronous matchers and `Promise<void>` for asynchronous matchers. Avoid legacy `Assertion<T>` declarations that return the received type, `unknown` or `any`. Keep generic defaults identical or `tsc` reports `TS2428`.
+- Register jest-dom matchers with `import '@testing-library/jest-dom/vitest'` in a file listed in `test.setupFiles` or in each test file that uses them. The root entry targets Jest. For type checking, include the TypeScript setup file in `tsconfig.json` or add `@testing-library/jest-dom/vitest` to `compilerOptions.types`. The `types` entry loads declarations only. With jest-dom `<8` or `TS2428`/`TS2320` in `node_modules` `.d.ts` files, set `skipLibCheck: true` and verify matcher types in `.ts` files with `@ts-expect-error` probes. For global test types without a direct `vitest` dependency, use `"vite-plus/test/globals"` in `tsconfig.json` `types` instead of `"vitest/globals"`.
+- Migrating from Jest? Follow `node_modules/vite-plus/docs/guide/migrate-jest.md`: `vp migrate` does not convert Jest tests or config. Move `jest.config.*` into `test` in `vite.config.ts` (merge `setupFiles` + `setupFilesAfterEnv` into `test.setupFiles`), convert `jest.*` to `vi` from `vite-plus/test`, rewrite `moduleNameMapper` aliases/extension regexes (anchor with `^.*` and absolute paths), remove `'jest'` from `tsconfig` `types`, and uninstall `jest`, `ts-jest`/`babel-jest`, `@types/jest`, and `jest-environment-*`.
+
+## Running Scripts
+
+Run TypeScript and JavaScript files with `vpx <file>`, for example `vpx ./scripts/seed.ts --dry-run`. It handles enums, decorators, JSX, and tsconfig `paths`, so do not add `tsx` or `ts-node` to run scripts. `vpx --watch <file>` reruns the file when a file it uses changes, in place of `tsx watch`. `vp node <file>` runs plain Node.js.
+
+## Tool Versions
+
+Run `vp toolchain` to show versions and relationships in the active Vite+
+release. Add a tool name to select part of the graph. For example, run
+`vp toolchain vite`. Use `--global` to ignore the local `vite-plus` package. Use
+`vp why <package>` to show the package-manager dependency graph.
+
 ## Review Checklist
 
 - [ ] Run `vp install` after pulling remote changes and before getting started.
 - [ ] Run `vp check` and `vp test` to format, lint, type check and test changes.
 - [ ] Check if there are `vite.config.ts` tasks or `package.json` scripts necessary for validation, run via `vp run <script>`.
+- [ ] If setup, runtime, or package-manager behavior looks wrong, run `vp env doctor` and include its output when asking for help.
 
 <!--VITE PLUS END-->
 
 # Project Guide (pi-soul-agent)
 
-A Pi coding-agent extension: activates a "SoulSpec" persona and injects it into the agent system prompt. An Effect-TS learning port of `@vtstech/pi-soul` — match Effect idiom (services, layers, `Schema`, tagged errors, `ManagedRuntime`); it is a stated goal, not incidental.
+An extension for the OMP coding agent: activates a "SoulSpec" persona, a soul, adds it to the system prompt, and reminds the agent of it with heartbeats. It began as an Effect port of `@vtstech/pi-soul` — match Effect idiom (services, layers, `Schema`, typed errors, `ManagedRuntime`); it is a stated goal, not incidental.
 
-## Design docs live in git notes, NOT the working tree
+Read `CONSTRAINTS.md` before you change code. It has the quality bar and the project rules.
 
-The #1 gotcha. `docs/` is git-ignored agent scratch; canonical design docs are git notes anchored to the ROOT commit.
+## Design docs live in `docs/`
 
-```sh
-ROOT=$(git rev-list --max-parents=0 HEAD | tail -1)
-git notes --ref=docs show $ROOT              # manifest / index of all areas
-git notes --ref=docs-domain show $ROOT       # CONTEXT.md glossary (Soul, Manifest, Level, Heartbeat, Mala, Environment…)
-git notes --ref=docs-architecture show $ROOT # module map, handler bridge, error model, findings
-```
+`docs/` is the source of truth. When the GitHub wiki is on, CI copies `docs/` to it. Start with `docs/README.md`: it describes each area and links every doc. The words that the code uses are in `docs/GLOSSARY.md`, and the decisions are in `docs/adr/`.
 
-Area refs: `docs` (manifest), `docs-domain`, `docs-architecture`, `docs-history-port`, `docs-history-loader`, `docs-history-testing`, `docs-reviews`.
-First checkout, fetch them once: `git config --add remote.origin.fetch '+refs/notes/*:refs/notes/*' && git fetch origin '+refs/notes/*:refs/notes/*'`.
+- Change a doc in `docs/` and not in the wiki. An edit in the wiki comes back as a pull request that also touches most of the other docs, although nobody changed them.
+- Change a doc in the same pull request as the code that it explains. Add a row for a new doc to `docs/README.md`.
+- A decision becomes an ADR. A reason that is too long for a code comment goes to `docs/code-rationale/`.
+- Every file name in `docs/` is unique, whatever its folder, because the wiki has no folders. A name starts with its area, such as `architecture-overview.md`. An ADR starts with its number.
+- Edit the glossary in `docs/GLOSSARY.md`. The root `GLOSSARY.md` is only a link to it.
+- `docs/reviews/` and `docs/history-*/` are records of past work. Leave them as they are.
 
 ## Commands
 
-- Test (works today): `node node_modules/vitest/vitest.mjs run` — also `npm test` / `vp test` (59 tests, 3 files).
-- `vp check` = format + lint + typecheck. `build` script = `tsc && vp build`. `vp dev` = dev server.
+```bash
+vp install                                        # after each pull
+vp check                                          # format, lint and types; --fix repairs the first two
+bunx tsc --noEmit                                 # types, checked by TypeScript itself
+bun run test                                      # all tests
+bun run test tests/events.test.ts                 # one file
+bun run test --exclude tests/host.test.ts         # without the real OMP sessions, which take the most time
+omp --no-extensions --extension .pi/extensions/soul.ts   # OMP with this checkout and no installed plugin
+```
+
+- `bun test` is another command. It starts Bun's own test runner, which cannot run these tests.
+- There is no build and no dev server. OMP runs the TypeScript files.
+- OMP does not load `.pi/extensions` of a project by itself.
 
 ## Architecture — module map
 
-| File                                        | Role                                                                                                                                       |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `.pi/extensions/soul.ts`                    | Entry: builds `ManagedRuntime`, wires layers (Loader / Persistence / Logger over NodeFileSystem + NodePath), registers commands + handlers |
-| `src/commands.ts`                           | Commands `soul`, `soul-list`, `soul-info` (registered without `/` prefix)                                                                  |
-| `src/events.ts`                             | Handlers: `session_start`, `resources_discover`, `before_agent_start`, `turn_end` (heartbeat)                                              |
-| `src/loader.ts`                             | `SoulSpecLoader` service — discover / parse / filter / cache (upgrade-only cache)                                                          |
-| `src/persistence.ts`                        | `ActiveSoulPersistence` → `~/.pi/agent/.active-soul.json`                                                                                  |
-| `src/system-prompt.ts`                      | pure `buildSystemPrompt(manifest, level = 2)`                                                                                              |
-| `src/types.ts`                              | Effect `Schema` — SOURCE OF TRUTH for every soul.json shape                                                                                |
-| `src/errors.ts`                             | 5 tagged errors; only `SoulLoadError` escapes the loader                                                                                   |
-| `src/services/soul-fs.ts`                   | `expandHome`, `parseManifest`, `readJsonFile`, `readTextFile`                                                                              |
-| `src/logger.ts`, `src/helpers/notify-ui.ts` | `LoggerLayer` + `log{Debug,Info,Warning,Error}`; safe `ctx.ui.notify` wrapper                                                              |
+| File                       | Role                                                                                                                                      |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `.pi/extensions/soul.ts`   | Entry. OMP calls it once per open session. Makes the runtime and the session state, registers commands and handlers                       |
+| `src/runtime.ts`           | `makeRuntime(logger)`: a `ManagedRuntime` with the two services over Node's file system and path module; type `AppRuntime`                |
+| `src/session-soul.ts`      | `makeSoulSession()`: ALL state of one session — its soul, the pinned prompt block, the heartbeat count — and which message the model gets |
+| `src/events.ts`            | Handlers for `session_start`, `session_switch`, `session_clear`, `session_compact`, `before_agent_start`, `turn_end`. They hold no state  |
+| `src/commands.ts`          | Commands `soul`, `soul-list`, `soul-info`, `soul-heartbeat` (registered without `/` prefix), tab completion, `notifyFailure`              |
+| `src/loader.ts`            | `SoulSpecLoader` service: `list()` finds all souls and cannot fail, `load(name, level)` reads one. No cache                               |
+| `src/persistence.ts`       | `ActiveSoulPersistence` service: saves, loads and clears the default soul in `~/.pi/agent/.active-soul.json`                              |
+| `src/system-prompt.ts`     | pure `buildSystemPrompt(manifest, level = 2)` and `lawLines(manifest)`                                                                    |
+| `src/heartbeat-notice.ts`  | `heartbeatMessage(text)` and the type `HiddenMessage`                                                                                     |
+| `src/types.ts`             | Effect `Schema` — SOURCE OF TRUTH for every soul.json shape                                                                               |
+| `src/errors.ts`            | `ManifestParseError`, `FileSystemError`, `SoulLoadError`; the loader gives out only the last one                                          |
+| `src/services/soul-fs.ts`  | `expandHome`, `parseManifest`, `readJsonFile`, `readSoulFile` (refuses a link that leads out of the soul folder). Only regular files      |
+| `src/logger.ts`            | `loggerLayer(logger)`: Effect logs go to OMP's log file, never to the terminal                                                            |
+| `src/helpers/notify-ui.ts` | `notifyUI`: the only way to show a notice. `printableText`: for soul text that OMP shows in another way. `describeCause`                  |
+
+`docs/architecture/architecture-overview.md` says how they work together.
 
 ### Event-handler bridge (the repeated seam)
 
-Each handler builds an `Effect.gen` pipeline, runs it via `runtime.runPromise(Effect.matchCause(pipeline, { onSuccess, onFailure }))`, maps the tagged result back to Pi's callback world, then calls `notifyUI(ctx, msg, level)`.
+Each handler asks the session state or a service for an Effect, maps the result to a notice or to the answer that OMP expects, and runs it with `runtime.runPromise`. If the Effect can fail, `notifyFailure(ctx, headline)` turns the failure into an error notice. Only the notice of a new session runs with `runtime.runFork`, because it must come after the handler: see `docs/code-rationale/code-rationale-events.md`.
 
 ## Gotchas
 
-- `tsconfig` sets `erasableSyntaxOnly: true` ⇒ **no `enum`**. Enums are `S.Enums({ … } as const)` in `src/types.ts`.
-- Souls load from 4 ordered search paths, **first match wins**: `~/.pi/agent/souls`, `~/.openclaw/souls/clawsouls`, `.pi/souls`, `./souls` (`SOUL_SEARCH_PATHS` in `src/loader.ts`).
-- Loader has 4 internal tagged errors (`SoulNotFoundError`, `NoSoulsFoundError`, `ManifestParseError`, `FileSystemError`); all are caught + re-mapped to the single public `SoulLoadError`.
+- `tsconfig` sets `erasableSyntaxOnly: true` ⇒ **no `enum`**. Use `S.Literals([...])`, as `src/types.ts` does.
+- A session and its subagents share one process. Put session state into `src/session-soul.ts`, never at module level.
+- **The `turn_end` handler must not pause.** OMP does not wait for it, so a file read there makes every message late. See `docs/code-rationale/code-rationale-events.md`.
+- **No handler for `tool_call`, `tool_result` or the tool approvals.** One such handler turns off OMP's early start of subagents for every user. A host scenario checks it.
+- Souls load from eight ordered folders, **first match wins**: `SOUL_SEARCH_PATHS` in `src/loader.ts`. The key of a soul is its folder name, and the name in its manifest can differ.
+- `/soul-list` leaves out a broken soul and logs it to `~/.omp/logs/`. `/soul <name>` shows the reason.
+- `/soul <name>` loads level 2 when no level is given, and heartbeats need level 3.
+- `vitest` in `package.json` must stay at the version that `vite-plus` uses.
 
 ## Testing pattern
 
-`@effect/vitest` + `Layer.fresh(SoulSpecLoader.Default)` (fresh cache per test) provided over `createMockFsLayer(...)` — a mock `FileSystem` layer built from typed soul definitions. See `tests/helpers.ts` and `tests/services/*.test.ts`.
+The Vite+ block above asks for test imports from `vite-plus/test`. This repository does not follow that: import test APIs from `@effect/vitest` or `vitest`. `@effect/vitest` adds `it.effect` and needs `vitest`, so `vitest` is a dependency here anyway, and `vite-plus/test` is only a second name for it.
+
+The tests use the real services on real files. Nothing mocks the file system.
+
+- `stubFolders(files)` in `tests/helpers.ts` maps the home folder and the working folder to new temporary folders that hold only `files`.
+- `createFakeHost()` in `tests/fake-host.ts` is one fake OMP session. It sends events and commands to the extension, and records what the user sees and what the model gets.
+- `tests/compatibility.test.ts` runs a complete soul from `tests/fixtures/` through all levels and commands.
+
+### Tests in real OMP sessions
+
+`tests/host.test.ts` runs the scenarios of `tests/host/harness.ts` in real OMP sessions with OMP's mock model. Use a scenario for what the fake host cannot show: when a message reaches the model, what a compaction leaves over, and how many calls a run needs.
+
+To add one, write it into `scenarios` in `tests/host/harness.ts`. TypeScript then asks for its process number in `PROCESS_OF` in `tests/host.test.ts`. The processes run at the same time, so choose the one with the least to do.
+
+To run the harness by hand:
+
+```bash
+bun="$(bun -p process.execPath)"
+HOME="$(mktemp -d)" "$bun" tests/host/harness.ts --scenario "/clear puts the soul of the session into the head"
+```
+
+- It prints one line of JSON for each scenario, with the reason if it failed. Without `--scenario`, it runs all of them.
+- `HOME` must be a new folder in the temporary folder of the system, because the scenarios write to it. The harness refuses any other.
+- The first line finds the real `bun`. The `bun` of Vite+ is a small starter that downloads its runtime again for each new `HOME`.
+- To test another version of the plugin, put the path of its `.pi/extensions/soul.ts` before `--scenario`.

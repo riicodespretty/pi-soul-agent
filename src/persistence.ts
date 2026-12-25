@@ -1,42 +1,30 @@
-import { Cause, Effect, Option, Schema as S } from "effect";
-import { FileSystem } from "@effect/platform/FileSystem";
+import { Context, Effect, Layer, Option, Schema as S } from "effect";
+import { FileSystem } from "effect/FileSystem";
+import { Path } from "effect/Path";
 import { ActiveSoulSchema, type ActiveSoul, type HeartbeatMode } from "./types";
 import { FileSystemError } from "./errors";
 import { expandHome, readJsonFile } from "./services/soul-fs";
-import { logError } from "./logger";
-import { Path } from "@effect/platform/Path";
 
 const ACTIVE_SOUL_PATH = "~/.pi/agent/.active-soul.json";
 
-function persistenceError(message: string, cause?: unknown): FileSystemError {
-  return new FileSystemError({ message, cause });
-}
-
-export class ActiveSoulPersistence extends Effect.Service<ActiveSoulPersistence>()(
+export class ActiveSoulPersistence extends Context.Service<ActiveSoulPersistence>()(
   "app/ActiveSoulPersistence",
   {
-    effect: Effect.gen(function* () {
+    make: Effect.gen(function* () {
       const fs = yield* FileSystem;
 
-      const save = (soulName: string, level: number, heartbeatMode?: HeartbeatMode) =>
+      const save = (soul: string, level: number, heartbeatMode: HeartbeatMode) =>
         Effect.gen(function* () {
           const path = yield* Path;
           const filePath = yield* expandHome(ACTIVE_SOUL_PATH);
 
-          yield* fs
-            .makeDirectory(path.dirname(filePath), { recursive: true })
-            .pipe(Effect.catchAll(() => Effect.void));
+          yield* Effect.ignore(fs.makeDirectory(path.dirname(filePath), { recursive: true }));
 
-          const data: ActiveSoul = {
-            soul: soulName,
-            level,
-            updatedAt: Date.now(),
-            heartbeatMode: heartbeatMode ?? "lite",
-          };
+          const data: ActiveSoul = { soul, level, updatedAt: Date.now(), heartbeatMode };
           yield* fs.writeFileString(filePath, JSON.stringify(data, null, 2));
         }).pipe(
-          Effect.catchAll((cause) =>
-            Effect.fail(persistenceError("Failed to save active soul", cause)),
+          Effect.mapError(
+            (cause) => new FileSystemError({ message: "Failed to save active soul", cause }),
           ),
         );
 
@@ -50,8 +38,8 @@ export class ActiveSoulPersistence extends Effect.Service<ActiveSoulPersistence>
           const parsed = yield* readJsonFile(fs, filePath);
           return S.decodeUnknownOption(ActiveSoulSchema)(parsed);
         }).pipe(
-          Effect.catchAll((cause) =>
-            Effect.fail(persistenceError("Failed to load active soul", cause)),
+          Effect.mapError(
+            (cause) => new FileSystemError({ message: "Failed to load active soul", cause }),
           ),
         );
 
@@ -59,45 +47,16 @@ export class ActiveSoulPersistence extends Effect.Service<ActiveSoulPersistence>
         Effect.gen(function* () {
           const filePath = yield* expandHome(ACTIVE_SOUL_PATH);
 
-          yield* fs.remove(filePath);
+          yield* fs.remove(filePath, { force: true });
         }).pipe(
-          Effect.catchAll((cause) =>
-            Effect.fail(persistenceError("Failed to clear active soul", cause)),
+          Effect.mapError(
+            (cause) => new FileSystemError({ message: "Failed to clear active soul", cause }),
           ),
         );
 
-      const updateHeartbeatMode = (mode: HeartbeatMode) =>
-        Effect.gen(function* () {
-          const current = yield* load();
-          if (Option.isNone(current)) {
-            return yield* Effect.fail(persistenceError("No active soul to update heartbeat mode"));
-          }
-
-          const existing = current.value;
-          const data: ActiveSoul = { ...existing, heartbeatMode: mode, updatedAt: Date.now() };
-          const filePath = yield* expandHome(ACTIVE_SOUL_PATH);
-          yield* fs.writeFileString(filePath, JSON.stringify(data, null, 2));
-        }).pipe(
-          Effect.catchAll((cause) =>
-            Effect.fail(persistenceError("Failed to update heartbeat mode", cause)),
-          ),
-        );
-
-      return { save, load, clear, updateHeartbeatMode } as const;
-    }).pipe(
-      Effect.catchAllDefect((defect) =>
-        Effect.gen(function* () {
-          const defectDesc = Cause.pretty(Cause.die(defect));
-          yield* logError("persistence", "Defect in ActiveSoulPersistence", defectDesc);
-          return yield* Effect.fail(
-            persistenceError(
-              `[persistence] Defect in ActiveSoulPersistence: ${defectDesc}`,
-              defectDesc,
-            ),
-          );
-        }),
-      ),
-    ),
-    dependencies: [],
+      return { save, load, clear } as const;
+    }),
   },
-) {}
+) {
+  static readonly layer = Layer.effect(this, this.make);
+}

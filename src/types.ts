@@ -1,116 +1,214 @@
-import { ManagedRuntime, ParseResult, Schema as S } from "effect";
+import { win32 } from "node:path";
+import {
+  Array as Arr,
+  Effect,
+  Option,
+  Order,
+  Schema as S,
+  SchemaGetter,
+  SchemaIssue,
+} from "effect";
 
-export const EnvironmentSchema = S.Enums({
-  VIRTUAL: "virtual",
-  EMBODIED: "embodied",
-  HYBRID: "hybrid",
-} as const);
-export const Environment = EnvironmentSchema.enums;
+const describeIssue = SchemaIssue.makeFormatterDefault();
+
+/** Logs why the value of `field` does not fit, and gives none in its place. */
+const ignoreMisfit = (field: string) => (issue: SchemaIssue.Issue) =>
+  Effect.as(
+    Effect.logWarning(`[manifest] Ignored ${field}: ${describeIssue(issue)}`),
+    Option.none(),
+  );
+
+/** Decodes like `schema`, but leaves out a value that does not fit. */
+const lenient = <A extends S.Constraint>(field: string, schema: A) =>
+  S.catchDecoding<A>(ignoreMisfit(field))(schema);
+
+/** A list that leaves out each item that does not fit. */
+const lenientList = <A extends S.Codec<unknown>>(field: string, item: A) =>
+  lenient(
+    field,
+    S.Array(S.Unknown).pipe(
+      S.decodeTo(S.Array(S.toType(item)), {
+        decode: SchemaGetter.transformEffect((values) =>
+          Effect.forEach(values, (value, index) =>
+            S.decodeUnknownEffect(item)(value).pipe(
+              Effect.asSome,
+              Effect.catch(({ issue }) => ignoreMisfit(`${field}[${index}]`)(issue)),
+            ),
+          ).pipe(Effect.map(Arr.getSomes)),
+        ),
+        encode: SchemaGetter.passthroughSubtype(),
+      }),
+    ),
+  );
+
+const OpenObjectSchema = S.Record(S.String, S.Unknown);
+
+/** A text that counts as not given when it is empty. */
+const nonEmptyText = (expected: string, isValid: (text: string) => boolean) =>
+  S.String.check(S.makeFilter(isValid, { expected })).pipe(
+    S.decode({
+      decode: SchemaGetter.transformOptional(Option.filter((text) => text !== "")),
+      encode: SchemaGetter.passthrough(),
+    }),
+  );
+
+const staysInSoulFolder = (path: string) =>
+  !win32.isAbsolute(path) &&
+  !path.includes("\\") &&
+  !path.includes("\0") &&
+  !path.split("/").includes("..");
+
+const SoulPathSchema = nonEmptyText("a path inside the soul folder", staysInSoulFolder);
+
+const AvatarSchema = nonEmptyText("a path inside the soul folder or an https:// URL", (avatar) =>
+  /^[a-z][a-z\d+.-]*:\/\/|^(https?|file|data|javascript):/i.test(avatar)
+    ? /^https:\/\//i.test(avatar) && URL.canParse(avatar)
+    : staysInSoulFolder(avatar),
+);
+
+export const EnvironmentSchema = S.Literals([
+  "virtual",
+  "embodied",
+  "hybrid",
+  "indoor",
+  "outdoor",
+  "mixed",
+  "any",
+]);
 export type Environment = S.Schema.Type<typeof EnvironmentSchema>;
 
-export const InteractionModeSchema = S.Enums({
-  TEXT: "text",
-  VOICE: "voice",
-  MULTIMODAL: "multimodal",
-  GESTURE: "gesture",
-} as const);
-export const InteractionMode = InteractionModeSchema.enums;
+export const InteractionModeSchema = S.Literals([
+  "text",
+  "voice",
+  "gesture",
+  "touch-screen",
+  "haptic",
+  "multimodal",
+]);
 export type InteractionMode = S.Schema.Type<typeof InteractionModeSchema>;
 
-export const ContactPolicySchema = S.Enums({
-  NO_CONTACT: "no-contact",
-  GENTLE_CONTACT: "gentle-contact",
-  FULL_CONTACT: "full-contact",
-} as const);
-export const ContactPolicy = ContactPolicySchema.enums;
+/** One mode or a list in the manifest. An empty list counts as not given. */
+const InteractionModesSchema = S.Unknown.pipe(
+  S.decodeTo(lenientList("interactionMode", InteractionModeSchema), {
+    decode: SchemaGetter.transform(Arr.ensure),
+    encode: SchemaGetter.passthroughSubtype(),
+  }),
+  S.decode({
+    decode: SchemaGetter.transformOptional(Option.filter(Arr.isReadonlyArrayNonEmpty)),
+    encode: SchemaGetter.passthrough(),
+  }),
+);
+
+export const ContactPolicySchema = S.Literals(["no-contact", "gentle-contact", "full-contact"]);
 export type ContactPolicy = S.Schema.Type<typeof ContactPolicySchema>;
 
-export const MobilitySchema = S.Enums({
-  STATIONARY: "stationary",
-  MOBILE: "mobile",
-  LIMITED: "limited",
-} as const);
-export const Mobility = MobilitySchema.enums;
-export type Mobility = S.Schema.Type<typeof MobilitySchema>;
-
-export type DeepPartial<T> = T extends (infer U)[]
-  ? DeepPartial<U>[]
-  : T extends object
-    ? { [K in keyof T]?: DeepPartial<T[K]> }
-    : T;
-
-export const AuthorSchema = S.Struct({
-  name: S.optionalWith(S.String, { default: () => "Unknown" }),
-  github: S.optionalWith(S.String, { exact: true }),
-  email: S.optionalWith(S.String, { exact: true }),
+const AuthorObjectSchema = S.Struct({
+  name: S.String.pipe(S.withDecodingDefaultType(Effect.succeed("Unknown"))),
+  github: S.optionalKey(S.String),
+  email: S.optionalKey(S.String),
 });
+
+export const AuthorSchema = S.Union([S.String, AuthorObjectSchema]).pipe(
+  S.decodeTo(S.toType(AuthorObjectSchema), {
+    decode: SchemaGetter.transform((author) =>
+      typeof author === "string" ? { name: author } : author,
+    ),
+    encode: SchemaGetter.passthroughSubtype(),
+  }),
+);
 export type Author = S.Schema.Type<typeof AuthorSchema>;
 
 export const CompatibilitySchema = S.Struct({
-  openclaw: S.optionalWith(S.String, { exact: true }),
-  models: S.optionalWith(S.Array(S.String), { default: () => [] }),
-  frameworks: S.optionalWith(S.Array(S.String), { default: () => [] }),
-  minTokenContext: S.optionalWith(S.Number, { exact: true }),
+  openclaw: S.optionalKey(S.String),
+  models: S.Array(S.String).pipe(S.withDecodingDefaultType(Effect.succeed([]))),
+  frameworks: S.Array(S.String).pipe(S.withDecodingDefaultType(Effect.succeed([]))),
+  minTokenContext: S.optionalKey(S.Number),
 });
 export type Compatibility = S.Schema.Type<typeof CompatibilitySchema>;
 
 export const SoulFilesSchema = S.Struct({
-  soul: S.optionalWith(S.String, { default: () => "SOUL.md" }),
-  identity: S.optionalWith(S.String, { exact: true }),
-  agents: S.optionalWith(S.String, { exact: true }),
-  heartbeat: S.optionalWith(S.String, { exact: true }),
-  style: S.optionalWith(S.String, { exact: true }),
-  userTemplate: S.optionalWith(S.String, { exact: true }),
-  avatar: S.optionalWith(S.String, { exact: true }),
+  soul: SoulPathSchema.pipe(S.withDecodingDefaultType(Effect.succeed("SOUL.md"))),
+  identity: S.optionalKey(SoulPathSchema),
+  agents: S.optionalKey(SoulPathSchema),
+  heartbeat: S.optionalKey(SoulPathSchema),
+  style: S.optionalKey(SoulPathSchema),
+  userTemplate: S.optionalKey(SoulPathSchema),
+  rules: S.optionalKey(lenient("files.rules", S.String).pipe(S.decodeTo(SoulPathSchema))),
+  avatar: S.optionalKey(AvatarSchema),
+  avatarAlt: S.optionalKey(lenient("files.avatarAlt", S.String)),
 });
 export type SoulFiles = S.Schema.Type<typeof SoulFilesSchema>;
 
 export const SoulExamplesSchema = S.Struct({
-  good: S.optionalWith(S.String, { exact: true }),
-  bad: S.optionalWith(S.String, { exact: true }),
+  good: S.optionalKey(SoulPathSchema),
+  bad: S.optionalKey(SoulPathSchema),
 });
 export type SoulExamples = S.Schema.Type<typeof SoulExamplesSchema>;
 
 export const DisclosureSchema = S.Struct({
-  summary: S.optionalWith(S.String, { exact: true }),
+  summary: S.optionalKey(S.String),
 });
 export type Disclosure = S.Schema.Type<typeof DisclosureSchema>;
 
 export const PhysicalSafetySchema = S.Struct({
-  contactPolicy: S.optionalWith(ContactPolicySchema, {
-    default: () => ContactPolicy.NO_CONTACT,
-  }),
-  emergencyProtocol: S.optionalWith(S.String, { default: () => "stop" }),
-  operatingZone: S.optionalWith(S.String, { default: () => "indoor" }),
-  maxSpeed: S.optionalWith(S.String, { exact: true }),
+  contactPolicy: S.optionalKey(ContactPolicySchema),
+  emergencyProtocol: S.optionalKey(S.String),
+  operatingZone: S.optionalKey(S.String),
+  maxSpeed: S.optionalKey(S.String),
+  emergencyStop: S.optionalKey(lenient("safety.physical.emergencyStop", S.Boolean)),
+  collisionAvoidance: S.optionalKey(lenient("safety.physical.collisionAvoidance", S.Boolean)),
+  softExterior: S.optionalKey(lenient("safety.physical.softExterior", S.Boolean)),
 });
 export type PhysicalSafety = S.Schema.Type<typeof PhysicalSafetySchema>;
 
 export const HardwareConstraintsSchema = S.Struct({
-  hasDisplay: S.optionalWith(S.Boolean, { default: () => false }),
-  hasSpeaker: S.optionalWith(S.Boolean, { default: () => false }),
-  hasMicrophone: S.optionalWith(S.Boolean, { default: () => false }),
-  hasCamera: S.optionalWith(S.Boolean, { default: () => false }),
-  mobility: S.optionalWith(MobilitySchema, {
-    default: () => Mobility.STATIONARY,
-  }),
-  manipulator: S.optionalWith(S.Boolean, { default: () => false }),
+  hasDisplay: S.optionalKey(S.Boolean),
+  hasSpeaker: S.optionalKey(S.Boolean),
+  hasMicrophone: S.optionalKey(S.Boolean),
+  hasCamera: S.optionalKey(S.Boolean),
+  mobility: S.optionalKey(S.String),
+  manipulator: S.optionalKey(S.Boolean),
+  sensors: S.optionalKey(lenientList("hardwareConstraints.sensors", S.String)),
+  actuators: S.optionalKey(lenientList("hardwareConstraints.actuators", S.String)),
+  compute: S.optionalKey(lenient("hardwareConstraints.compute", S.String)),
+  battery: S.optionalKey(lenient("hardwareConstraints.battery", S.Boolean)),
 });
 export type HardwareConstraints = S.Schema.Type<typeof HardwareConstraintsSchema>;
 
+export const SafetyLawSchema = S.Struct({
+  priority: S.Int,
+  rule: S.String.check(
+    S.makeFilter((rule) => /\S/.test(rule), { expected: "a text that is not blank" }),
+  ),
+  enforcement: lenient("safety.laws.enforcement", S.Literals(["hard", "soft"])).pipe(
+    S.withDecodingDefaultType(Effect.succeed("hard")),
+  ),
+  scope: lenient("safety.laws.scope", S.Literals(["all", "self", "operator"])).pipe(
+    S.withDecodingDefaultType(Effect.succeed("all")),
+  ),
+});
+export type SafetyLaw = S.Schema.Type<typeof SafetyLawSchema>;
+
 export const SafetySchema = S.Struct({
-  physical: S.optionalWith(PhysicalSafetySchema, { exact: true }),
+  physical: S.optionalKey(PhysicalSafetySchema),
+  laws: lenientList("safety.laws", SafetyLawSchema).pipe(
+    S.decode({
+      decode: SchemaGetter.transform(Arr.sortWith(({ priority }) => priority, Order.Number)),
+      encode: SchemaGetter.passthrough(),
+    }),
+    S.withDecodingDefaultType(Effect.succeed([])),
+  ),
 });
 export type Safety = S.Schema.Type<typeof SafetySchema>;
 
-const SkillEntryEncodedSchema = S.Union(
+const SkillEntryEncodedSchema = S.Union([
   S.String,
   S.Struct({
     name: S.String,
-    version: S.optionalWith(S.String, { exact: true }),
-    required: S.optionalWith(S.Boolean, { exact: true }),
+    version: S.optionalKey(S.String),
+    required: S.optionalKey(S.Boolean),
   }),
-);
+]);
 
 const SkillEntryDecodedSchema = S.Struct({
   name: S.String,
@@ -119,172 +217,95 @@ const SkillEntryDecodedSchema = S.Struct({
 });
 export type RecommendedSkill = S.Schema.Type<typeof SkillEntryDecodedSchema>;
 
-export const RecommendedSkillsSchema = S.transformOrFail(
-  S.Array(SkillEntryEncodedSchema),
-  S.Array(SkillEntryDecodedSchema),
-  {
-    decode: (entries) =>
-      ParseResult.succeed(
-        entries.map((e) =>
-          typeof e === "string"
-            ? { name: e, required: false }
-            : { name: e.name, version: e.version, required: e.required ?? false },
-        ),
+export const RecommendedSkillsSchema = S.Array(SkillEntryEncodedSchema).pipe(
+  S.decodeTo(S.Array(SkillEntryDecodedSchema), {
+    decode: SchemaGetter.transform((entries) =>
+      entries.map((e) =>
+        typeof e === "string"
+          ? { name: e, required: false }
+          : { name: e.name, version: e.version, required: e.required ?? false },
       ),
-    encode: ParseResult.succeed,
-  },
-);
-
-const SensorEntryEncodedSchema = S.Union(
-  S.Boolean,
-  S.Struct({
-    type: S.optionalWith(S.String, { exact: true }),
-    range: S.optionalWith(S.String, { exact: true }),
-    fov: S.optionalWith(S.Number, { exact: true }),
-    resolution: S.optionalWith(S.String, { exact: true }),
-    fps: S.optionalWith(S.Number, { exact: true }),
-    channels: S.optionalWith(S.Number, { exact: true }),
+    ),
+    encode: SchemaGetter.passthroughSubtype(),
   }),
 );
 
-const SensorEntryDecodedSchema = S.Struct({
-  name: S.String,
-  type: S.optional(S.String),
-  range: S.optional(S.String),
-  fov: S.optional(S.Number),
-  resolution: S.optional(S.String),
-  fps: S.optional(S.Number),
-  channels: S.optional(S.Number),
-});
-export type Sensor = S.Schema.Type<typeof SensorEntryDecodedSchema>;
-
-export const SensorsSchema = S.transformOrFail(
-  S.Record({ key: S.String, value: SensorEntryEncodedSchema }),
-  S.Record({ key: S.String, value: SensorEntryDecodedSchema }),
-  {
-    decode: (encoded) =>
-      ParseResult.succeed(
-        Object.fromEntries(
-          Object.entries(encoded).map(([name, val]) => [
-            name,
-            typeof val === "boolean" ? { name } : { name, ...val },
-          ]),
-        ),
-      ),
-    encode: ParseResult.succeed,
-  },
-);
-
-const ActuatorEntryEncodedSchema = S.Struct({
-  type: S.optionalWith(S.String, { exact: true }),
-  maxSpeed: S.optionalWith(S.String, { exact: true }),
-  payload: S.optionalWith(S.String, { exact: true }),
-  reach: S.optionalWith(S.String, { exact: true }),
-  force: S.optionalWith(S.String, { exact: true }),
-  dof: S.optionalWith(S.Number, { exact: true }),
-  resolution: S.optionalWith(S.String, { exact: true }),
-});
-
-const ActuatorEntryDecodedSchema = S.Struct({
-  name: S.String,
-  type: S.optional(S.String),
-  maxSpeed: S.optional(S.String),
-  payload: S.optional(S.String),
-  reach: S.optional(S.String),
-  force: S.optional(S.String),
-  dof: S.optional(S.Number),
-  resolution: S.optional(S.String),
-});
-export type Actuator = S.Schema.Type<typeof ActuatorEntryDecodedSchema>;
-
-export const ActuatorsSchema = S.transformOrFail(
-  S.Record({ key: S.String, value: ActuatorEntryEncodedSchema }),
-  S.Record({ key: S.String, value: ActuatorEntryDecodedSchema }),
-  {
-    decode: (encoded) =>
-      ParseResult.succeed(
-        Object.fromEntries(Object.entries(encoded).map(([name, val]) => [name, { name, ...val }])),
-      ),
-    encode: ParseResult.succeed,
-  },
-);
+/** The sensors or the actuators of a soul, by name. */
+const deviceMap = (field: string) => {
+  const device = S.Union([S.Boolean, OpenObjectSchema, S.Array(S.String)]);
+  return lenient(field, S.Record(S.String, lenient(`an entry of ${field}`, device))).pipe(
+    S.withDecodingDefaultType(Effect.succeed({})),
+  );
+};
 
 export const SoulManifestDataSchema = S.Struct({
-  specVersion: S.optionalWith(S.String, { default: () => "0.5" }),
-  name: S.optionalWith(S.String, { default: () => "unknown" }),
-  displayName: S.optionalWith(S.String, { default: () => "Unknown" }),
-  version: S.optionalWith(S.String, { default: () => "1.0.0" }),
-  description: S.optionalWith(S.String, { default: () => "" }),
-  author: S.optionalWith(AuthorSchema, {
-    default: () => ({ name: "Unknown" }),
-  }),
-  license: S.optionalWith(S.String, { default: () => "MIT" }),
-  tags: S.optionalWith(S.Array(S.String), { default: () => [] }),
-  category: S.optionalWith(S.String, { default: () => "general" }),
-  compatibility: S.optionalWith(CompatibilitySchema, {
-    default: () => ({ models: [], frameworks: [] }),
-  }),
-  allowedTools: S.optionalWith(S.Array(S.String), { default: () => [] }),
-  files: S.optionalWith(SoulFilesSchema, {
-    default: () => ({ soul: "SOUL.md" }),
-  }),
-  examples: S.optionalWith(SoulExamplesSchema, { exact: true }),
-  disclosure: S.optionalWith(DisclosureSchema, { exact: true }),
-  deprecated: S.optionalWith(S.Boolean, { default: () => false }),
-  supersededBy: S.optionalWith(S.String, { exact: true }),
-  repository: S.optionalWith(S.String, { exact: true }),
-  environment: S.optionalWith(EnvironmentSchema, {
-    default: () => Environment.VIRTUAL,
-  }),
-  interactionMode: S.optionalWith(InteractionModeSchema, {
-    default: () => InteractionMode.TEXT,
-  }),
-  hardwareConstraints: S.optionalWith(HardwareConstraintsSchema, {
-    exact: true,
-  }),
-  safety: S.optionalWith(
-    S.Struct({
-      physical: S.optionalWith(PhysicalSafetySchema, { exact: true }),
-    }),
-    { exact: true },
+  specVersion: S.String.pipe(S.withDecodingDefaultType(Effect.succeed("0.5"))),
+  type: lenient("type", S.Literals(["persona", "pack"])).pipe(
+    S.withDecodingDefaultType(Effect.succeed("persona")),
   ),
-  sensors: S.optionalWith(SensorsSchema, { default: () => ({}) }),
-  actuators: S.optionalWith(ActuatorsSchema, { default: () => ({}) }),
-  recommendedSkills: S.optionalWith(RecommendedSkillsSchema, {
-    default: () => [],
-  }),
+  name: S.String.pipe(S.withDecodingDefaultType(Effect.succeed("unknown"))),
+  displayName: S.String.pipe(S.withDecodingDefaultType(Effect.succeed("Unknown"))),
+  version: S.String.pipe(S.withDecodingDefaultType(Effect.succeed("1.0.0"))),
+  description: S.String.pipe(S.withDecodingDefaultType(Effect.succeed(""))),
+  author: AuthorSchema.pipe(S.withDecodingDefaultType(Effect.succeed({ name: "Unknown" }))),
+  license: S.String.pipe(S.withDecodingDefaultType(Effect.succeed("MIT"))),
+  tags: S.Array(S.String).pipe(S.withDecodingDefaultType(Effect.succeed([]))),
+  category: S.String.pipe(S.withDecodingDefaultType(Effect.succeed("general"))),
+  compatibility: CompatibilitySchema.pipe(
+    S.withDecodingDefaultType(Effect.succeed({ models: [], frameworks: [] })),
+  ),
+  allowedTools: S.Array(S.String).pipe(S.withDecodingDefaultType(Effect.succeed([]))),
+  files: SoulFilesSchema.pipe(S.withDecodingDefaultType(Effect.succeed({ soul: "SOUL.md" }))),
+  examples: S.optionalKey(SoulExamplesSchema),
+  disclosure: S.optionalKey(DisclosureSchema),
+  deprecated: S.Boolean.pipe(S.withDecodingDefaultType(Effect.succeed(false))),
+  supersededBy: S.optionalKey(S.String),
+  repository: S.optionalKey(S.String),
+  environment: EnvironmentSchema.pipe(S.withDecodingDefaultType(Effect.succeed("virtual"))),
+  interactionMode: InteractionModesSchema.pipe(S.withDecodingDefaultType(Effect.succeed(["text"]))),
+  hardwareConstraints: S.optionalKey(HardwareConstraintsSchema),
+  safety: S.optionalKey(SafetySchema),
+  sensors: deviceMap("sensors"),
+  actuators: deviceMap("actuators"),
+  recommendedSkills: RecommendedSkillsSchema.pipe(S.withDecodingDefaultType(Effect.succeed([]))),
+  includes: S.optionalKey(lenient("includes", OpenObjectSchema)),
+  memory: S.optionalKey(lenient("memory", OpenObjectSchema)),
+  rules: S.optionalKey(lenient("rules", OpenObjectSchema)),
+  registry: S.optionalKey(lenient("registry", OpenObjectSchema)),
 });
 export type SoulManifestData = S.Schema.Type<typeof SoulManifestDataSchema>;
 
 export interface WritableSoulManifestProps {
   soulContent?: string;
   identityContent?: string;
+  rulesContent?: string;
   agentsContent?: string;
   styleContent?: string;
   heartbeatContent?: string;
   userTemplateContent?: string;
   examplesGoodContent?: string;
   examplesBadContent?: string;
-  avatarPath?: string;
 }
 
-export interface SoulManifest extends WritableSoulManifestProps, SoulManifestData {}
+export interface SoulManifest extends WritableSoulManifestProps, SoulManifestData {
+  readonly files: SoulFiles & { readonly avatarAlt: string };
+}
 
-export const HeartbeatModeSchema = S.Union(
-  S.Literal("off", "lite", "full"),
-  S.Int.pipe(S.positive()),
-);
+export const HeartbeatModeSchema = S.Union([
+  S.Literals(["off", "lite", "full"]),
+  S.Int.check(S.isGreaterThan(0)),
+]);
 export type HeartbeatMode = S.Schema.Type<typeof HeartbeatModeSchema>;
 
 export const ActiveSoulSchema = S.Struct({
   soul: S.String,
   level: S.Number,
   updatedAt: S.Number,
-  heartbeatMode: S.optionalWith(HeartbeatModeSchema, { default: () => "lite" as const }),
+  heartbeatMode: HeartbeatModeSchema.pipe(S.withDecodingDefaultType(Effect.succeed("lite"))),
 });
 export type ActiveSoul = S.Schema.Type<typeof ActiveSoulSchema>;
 
-export const ParsedSoulCommandSchema = S.Union(
+export const ParsedSoulCommandSchema = S.Union([
   S.Struct({ action: S.Literal("help") }),
   S.Struct({ action: S.Literal("deactivate") }),
   S.Struct({ action: S.Literal("activate"), soulName: S.String, level: S.Number }),
@@ -292,9 +313,7 @@ export const ParsedSoulCommandSchema = S.Union(
   S.Struct({
     action: S.Literal("heartbeat"),
     mode: HeartbeatModeSchema,
-    warning: S.optionalWith(S.String, { exact: true }),
+    warning: S.optionalKey(S.String),
   }),
-);
+]);
 export type ParsedSoulCommand = S.Schema.Type<typeof ParsedSoulCommandSchema>;
-
-export type AppRuntime = ManagedRuntime.ManagedRuntime<any, any>;

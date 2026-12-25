@@ -85,20 +85,29 @@ describe("expandHome", () => {
 });
 
 describe("parseManifest — Schema validation at the JSON boundary", () => {
+  const failure = (raw: unknown) =>
+    Effect.runSync(Effect.flip(parseManifest(raw, "zen/soul.json")));
+
   it("rejects a non-object (null) with ManifestParseError instead of crashing", () => {
-    expect(() => parseManifest(null)).toThrow(ManifestParseError);
+    expect(failure(null)).toBeInstanceOf(ManifestParseError);
   });
 
   it("rejects a primitive (number) with ManifestParseError", () => {
-    expect(() => parseManifest(42)).toThrow(ManifestParseError);
+    expect(failure(42)).toBeInstanceOf(ManifestParseError);
   });
 
   it("rejects a wrong-shape object (name is a number) with ManifestParseError", () => {
-    expect(() => parseManifest({ ...DEFAULT_SOURCE, name: 123 })).toThrow(ManifestParseError);
+    expect(failure({ ...DEFAULT_SOURCE, name: 123 })).toBeInstanceOf(ManifestParseError);
+  });
+
+  it("names the file and the reason", () => {
+    expect(failure({ ...DEFAULT_SOURCE, name: 123 }).message).toBe(
+      'Failed to parse zen/soul.json: Expected string | undefined\n  at ["name"]',
+    );
   });
 
   it("accepts a well-formed manifest object", () => {
-    const manifest = parseManifest(DEFAULT_SOURCE);
+    const manifest = Effect.runSync(parseManifest(DEFAULT_SOURCE, "zen/soul.json"));
     expect(manifest.name).toBe(DEFAULT_SOURCE.name);
   });
 });

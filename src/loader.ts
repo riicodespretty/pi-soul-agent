@@ -1,250 +1,177 @@
-import { Cause, Effect, Option, Ref } from "effect";
-import { FileSystem } from "@effect/platform/FileSystem";
+import { Context, Effect, Layer, Option, Schema as S } from "effect";
+import { FileSystem } from "effect/FileSystem";
+import type { Path } from "effect/Path";
 import type { SoulManifest, WritableSoulManifestProps } from "./types";
-import { NoSoulsFoundError, SoulNotFoundError, SoulLoadError } from "./errors";
-import { expandHome, parseManifest, readJsonFile, readTextFile } from "./services/soul-fs";
-import { logError } from "./logger";
+import { SoulLoadError } from "./errors";
+import { expandHome, parseManifest, readJsonFile, readSoulFile } from "./services/soul-fs";
 
-export const SOUL_SEARCH_PATHS = [
+const SOUL_SEARCH_PATHS = [
+  "~/.omp/agent/souls",
   "~/.pi/agent/souls",
+  "~/.clawsouls/souls",
   "~/.openclaw/souls/clawsouls",
+  "~/.openclaw/souls",
+  ".omp/souls",
   ".pi/souls",
   "./souls",
 ] as const;
 
-interface CacheEntry {
+/** Hidden entries, the backups of ClawSouls, and names that can command a terminal. */
+const SKIPPED_NAME = /^\.|^_backup$|\p{Cc}/u;
+
+const ManifestNameSchema = S.Struct({ name: S.String });
+
+/** Logs why a file cannot be read, and goes on without it. */
+const logAndLeaveOut = Effect.catch(({ message }: { readonly message: string }) =>
+  Effect.logWarning(`[loader] ${message}`),
+);
+
+export interface LoadedSoul {
+  /** The folder name of the soul in its search folder: `<name>` or `<owner>/<name>`. */
+  readonly key: string;
+  readonly path: string;
   readonly manifest: SoulManifest;
-  readonly soulPath: string;
-  readonly cachedLevel: number;
 }
 
-function soulLoadError(message: string, cause?: unknown): SoulLoadError {
-  return new SoulLoadError({
-    message,
-    cause,
-  });
-}
-
-const remapToSoulLoadError = <
-  A,
-  E extends { readonly message: string; readonly cause?: unknown },
-  R,
->(
-  self: Effect.Effect<A, E, R>,
-): Effect.Effect<A, SoulLoadError, R> =>
-  self.pipe(
-    Effect.catchAll((e) => {
-      // Passthrough already-wrapped SoulLoadError (from loadSoul)
-      if (e instanceof SoulLoadError) return Effect.fail(e);
-      return Effect.fail(soulLoadError(e.message, e.cause));
-    }),
-  );
-
-export function filterByLevel(manifest: SoulManifest, level: number): SoulManifest {
-  const result = { ...manifest };
-
-  if (level < 3) {
-    delete result.agentsContent;
-    delete result.styleContent;
-    delete result.heartbeatContent;
-    delete result.userTemplateContent;
-    delete result.examplesGoodContent;
-    delete result.examplesBadContent;
-  }
-
-  if (level < 2) {
-    delete result.soulContent;
-    delete result.identityContent;
-  }
-
-  return result;
-}
-
-export class SoulSpecLoader extends Effect.Service<SoulSpecLoader>()("app/SoulSpecLoader", {
-  effect: Effect.gen(function* () {
+export class SoulSpecLoader extends Context.Service<SoulSpecLoader>()("app/SoulSpecLoader", {
+  make: Effect.gen(function* () {
     const fs = yield* FileSystem;
-    const cache = yield* Ref.make<Map<string, CacheEntry>>(new Map());
 
-    const resolveSoulPath = (soulName: string) => {
-      return Effect.gen(function* () {
-        for (const base of SOUL_SEARCH_PATHS) {
-          const resolvedBase = yield* expandHome(base);
-          const exactPath = `${resolvedBase}/${soulName}/soul.json`;
-          const exists = yield* fs.exists(exactPath);
-          if (exists) {
-            return `${resolvedBase}/${soulName}`;
+    const namesIn = (folder: string) =>
+      fs.readDirectory(folder).pipe(
+        Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed([])),
+        Effect.catch(({ reason }) =>
+          Effect.as(Effect.logWarning(`[loader] Failed to read ${folder}: ${reason._tag}`), []),
+        ),
+        // NOTE: Bun does not sort the names, and the first match wins.
+        Effect.map((names) => names.filter((name) => !SKIPPED_NAME.test(name)).sort()),
+      );
+
+    // NOTE: an entry that cannot be read keeps its key, so that no later soul takes its place.
+    const keysIn = (root: string, key: string): Effect.Effect<readonly string[]> =>
+      Effect.gen(function* () {
+        const folder = `${root}/${key}`;
+        const { type } = yield* fs.stat(folder);
+        if (type !== "Directory") return [];
+        if (yield* fs.exists(`${folder}/soul.json`)) return [key];
+        if (key.includes("/")) return [];
+        const names = yield* namesIn(folder);
+        const keys = yield* Effect.forEach(names, (name) => keysIn(root, `${key}/${name}`));
+        return keys.flat();
+      }).pipe(Effect.orElseSucceed(() => [key]));
+
+    const scan = Effect.gen(function* () {
+      const folders = new Map<string, string>();
+      for (const searchPath of SOUL_SEARCH_PATHS) {
+        const root = yield* expandHome(searchPath);
+        for (const name of yield* namesIn(root)) {
+          for (const key of yield* keysIn(root, name)) {
+            if (!folders.has(key)) folders.set(key, `${root}/${key}`);
           }
         }
+      }
+      return folders;
+    });
 
-        return yield* Effect.fail(
-          new SoulNotFoundError({
-            message: `Soul "${soulName}" not found`,
-          }),
-        );
-      });
-    };
+    const manifestName = (path: string) =>
+      readJsonFile(fs, `${path}/soul.json`).pipe(
+        Effect.flatMap(S.decodeUnknownEffect(ManifestNameSchema)),
+        Effect.map(({ name }) => name),
+        Effect.option,
+      );
+
+    const read = (
+      key: string,
+      path: string,
+      level: number,
+    ): Effect.Effect<LoadedSoul, SoulLoadError, Path> =>
+      Effect.gen(function* () {
+        const manifestPath = `${path}/soul.json`;
+        const raw = yield* readJsonFile(fs, manifestPath);
+        const manifest = yield* parseManifest(raw, manifestPath);
+
+        const readAndSet = (field: keyof WritableSoulManifestProps, file: string) =>
+          readSoulFile(fs, path, file).pipe(
+            Effect.map((content) => {
+              manifest[field] = content;
+            }),
+          );
+
+        const readNamedOrStandard = (
+          field: keyof WritableSoulManifestProps,
+          minLevel: number,
+          namedFile: string | undefined,
+          standardFile?: string,
+        ) => {
+          if (level < minLevel) return Effect.void;
+          if (namedFile) return readAndSet(field, namedFile);
+          if (!standardFile) return Effect.void;
+          return readAndSet(field, standardFile).pipe(
+            Effect.when(fs.exists(`${path}/${standardFile}`)),
+            logAndLeaveOut,
+          );
+        };
+
+        const { files, examples } = manifest;
+        yield* readNamedOrStandard("soulContent", 2, files.soul);
+        yield* readNamedOrStandard("identityContent", 2, files.identity, "IDENTITY.md");
+        yield* readNamedOrStandard("rulesContent", 2, files.rules, "RULES.md").pipe(logAndLeaveOut);
+        yield* readNamedOrStandard("agentsContent", 3, files.agents, "AGENTS.md");
+        yield* readNamedOrStandard("styleContent", 3, files.style, "STYLE.md");
+        yield* readNamedOrStandard("heartbeatContent", 3, files.heartbeat, "HEARTBEAT.md");
+        yield* readNamedOrStandard("userTemplateContent", 3, files.userTemplate);
+        yield* readNamedOrStandard("examplesGoodContent", 3, examples?.good);
+        yield* readNamedOrStandard("examplesBadContent", 3, examples?.bad);
+
+        return { key, path, manifest };
+      }).pipe(Effect.mapError(({ message, cause }) => new SoulLoadError({ message, cause })));
 
     // ── Public API ────────────────────────────────────────────────────────────────
 
     /**
-     * Load a soul manifest from disk at the requested level.
-     * Always reads from disk — no cache lookup.
-     * Cache is updated with upgrade-only policy (never downgrades).
+     * List every soul once, at level 1.
+     * Broken souls are logged and left out.
+     */
+    const list = (): Effect.Effect<readonly LoadedSoul[], never, Path> =>
+      Effect.gen(function* () {
+        const souls: LoadedSoul[] = [];
+        const realPaths = new Set<string>();
+        for (const [key, path] of yield* scan) {
+          const realPath = yield* fs.realPath(path).pipe(Effect.orElseSucceed(() => path));
+          if (realPaths.has(realPath)) continue;
+          realPaths.add(realPath);
+
+          const soul = yield* read(key, path, 1).pipe(
+            Effect.tapError(({ message }) => Effect.logWarning(`[loader] ${message}`)),
+            Effect.option,
+          );
+          if (Option.isSome(soul)) souls.push(soul.value);
+        }
+        return souls;
+      });
+
+    /**
+     * Load a soul by its key, or else by the name in its manifest.
      *
      * Level 1: metadata only (soul.json)
-     * Level 2: include soulContent + identityContent
+     * Level 2: include soulContent + identityContent + rulesContent
      * Level 3: include all content (agents, style, heartbeat, userTemplate, examples)
      */
-    const loadSoul = (soulName: string, soulPath: string, level: number = 2) => {
-      return Effect.gen(function* () {
-        // Cache hit
-        const currentCache = yield* Ref.get(cache);
-        const entry = currentCache.get(soulName);
-        if (entry) {
-          if (entry.cachedLevel >= level) {
-            return filterByLevel(entry.manifest, level);
-          }
-        }
-
-        // Cache miss
-        const manifestPath = `${soulPath}/soul.json`;
-        const raw = yield* readJsonFile(fs, manifestPath);
-        const manifest = parseManifest(raw);
-
-        // Helper: read an optional content file and set the manifest field
-        const readAndSet = (
-          key: keyof WritableSoulManifestProps,
-          filename: string | undefined,
-          minLevel: number,
-        ) =>
-          Option.fromNullable(filename).pipe(
-            Option.filter((f) => Boolean(f) && level >= minLevel),
-            Effect.transposeMapOption((f) => readTextFile(fs, `${soulPath}/${f}`)),
-            Effect.flatMap((opt) =>
-              Option.isSome(opt)
-                ? Effect.sync(() => {
-                    manifest[key] = opt.value;
-                  })
-                : Effect.void,
-            ),
-          );
-
-        // Level 1 content
-        yield* readAndSet("avatarPath", manifest.files.avatar, 1);
-
-        // Level 2 content
-        yield* readAndSet("soulContent", manifest.files.soul, 2);
-        yield* readAndSet("identityContent", manifest.files.identity, 2);
-
-        // Level 3 content
-        yield* readAndSet("agentsContent", manifest.files.agents, 3);
-        yield* readAndSet("styleContent", manifest.files.style, 3);
-        yield* readAndSet("heartbeatContent", manifest.files.heartbeat, 3);
-        yield* readAndSet("userTemplateContent", manifest.files.userTemplate, 3);
-        yield* readAndSet("examplesGoodContent", manifest.examples?.good, 3);
-        yield* readAndSet("examplesBadContent", manifest.examples?.bad, 3);
-
-        // Cache: upgrade-only (never downgrade)
-        yield* Ref.update(cache, (m) => {
-          const existing = m.get(soulName);
-          if (existing && existing.cachedLevel > level) return m;
-          return new Map(m).set(soulName, { manifest, soulPath, cachedLevel: level });
-        });
-
-        return filterByLevel(manifest, level);
-      }).pipe(Effect.catchAll((e) => Effect.fail(soulLoadError(e.message, e.cause))));
-    };
-
-    /**
-     * Load all souls from all search paths at the requested level.
-     * Best-effort per soul — individual failures are logged and skipped.
-     * Fails with SoulLoadError if zero souls are found.
-     */
-    const loadAllSouls = (level: number = 1) => {
-      return Effect.gen(function* () {
-        const seen = new Set<string>();
-        const results: SoulManifest[] = [];
-
-        for (const base of SOUL_SEARCH_PATHS) {
-          const resolvedBase = yield* expandHome(base);
-          const soulNames = yield* fs.readDirectory(resolvedBase);
-
-          for (const soulName of soulNames) {
-            if (seen.has(soulName)) continue;
-            seen.add(soulName);
-
-            const soulPath = `${resolvedBase}/${soulName}`;
-            const exists = yield* fs.exists(`${soulPath}/soul.json`);
-            if (!exists) continue;
-
-            const result = yield* loadSoul(soulName, soulPath, level);
-            results.push(result);
-          }
-        }
-
-        if (results.length === 0) {
-          return yield* new NoSoulsFoundError({ message: "No souls found in any search paths." });
-        }
-
-        return results;
-      }).pipe(remapToSoulLoadError);
-    };
-
-    /**
-     * Get a soul manifest, cache-first.
-     * Normalizes cache key via resolveSoulPath + path.basename.
-     * If found with cachedLevel >= level, returns filtered result.
-     * Otherwise auto-loads via loadSoul (which remaps errors to SoulLoadError).
-     */
-    const getSoul = (soulName: string, level: number = 2) => {
-      return Effect.gen(function* () {
-        const soulPath = yield* resolveSoulPath(soulName);
-        return yield* loadSoul(soulName, soulPath, level);
-      }).pipe(remapToSoulLoadError);
-    };
-
-    /**
-     * List all discovered souls at the requested level.
-     * Returns cached manifests when already populated at sufficient level.
-     * Otherwise loads via loadAllSouls (which respects cache internally).
-     * Fails with SoulLoadError when no souls are found.
-     */
-    const listSouls = (level: number = 1) => {
-      return Effect.gen(function* () {
-        const currentCache = yield* Ref.get(cache);
-
-        // Cache already populated at requested level — skip I/O
-        const hasAllAtLevel =
-          currentCache.size > 0 &&
-          Array.from(currentCache.values()).every((e) => e.cachedLevel >= level);
-
-        if (!hasAllAtLevel) {
-          yield* loadAllSouls(level);
-        }
-
-        const updatedCache = yield* Ref.get(cache);
-        return Array.from(updatedCache.values()).map((entry) =>
-          filterByLevel(entry.manifest, level),
-        );
-      });
-    };
-
-    return {
-      getSoul,
-      loadAllSouls,
-      listSouls,
-      loadSoul,
-      resolveSoulPath,
-    } as const;
-  }).pipe(
-    Effect.catchAllDefect((defect) =>
+    const load = (name: string, level: number): Effect.Effect<LoadedSoul, SoulLoadError, Path> =>
       Effect.gen(function* () {
-        const defectDesc = Cause.pretty(Cause.die(defect));
-        yield* logError("loader", "Defect in SoulSpecLoader", defectDesc);
-        return yield* Effect.fail(
-          soulLoadError(`[loader] Defect in SoulSpecLoader: ${defectDesc}`, defectDesc),
-        );
-      }),
-    ),
-  ),
-}) {}
+        const folders = yield* scan;
+        const ownFolder = folders.get(name);
+        if (ownFolder) return yield* read(name, ownFolder, level);
+
+        for (const [key, path] of folders) {
+          const found = Option.contains(yield* manifestName(path), name);
+          if (found) return yield* read(key, path, level);
+        }
+        return yield* new SoulLoadError({ message: `Soul "${name}" not found` });
+      });
+
+    return { list, load } as const;
+  }),
+}) {
+  static readonly layer = Layer.effect(this, this.make);
+}

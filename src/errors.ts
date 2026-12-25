@@ -1,13 +1,5 @@
 import { Data } from "effect";
 
-export class SoulNotFoundError extends Data.TaggedError("SoulNotFoundError")<{
-  readonly message: string;
-}> {}
-
-export class NoSoulsFoundError extends Data.TaggedError("NoSoulsFoundError")<{
-  readonly message: string;
-}> {}
-
 export class ManifestParseError extends Data.TaggedError("ManifestParseError")<{
   readonly message: string;
   readonly path?: string;
