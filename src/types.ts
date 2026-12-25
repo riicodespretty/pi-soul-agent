@@ -77,7 +77,13 @@ const URL_SCHEMES = new Set(["data", "file", "http", "https", "javascript"]);
 const AvatarSchema = nonEmptyText(
   "a path inside the soul folder or an https:// URL",
   (avatar) => {
-    const start = URL_START.exec(avatar)?.[0].toLowerCase() ?? "";
+    const match = URL_START.exec(avatar);
+
+    if (!match) {
+      return staysInSoulFolder(avatar);
+    }
+
+    const start = match[0].toLowerCase();
 
     return start.endsWith("//") || URL_SCHEMES.has(start.replace(":", ""))
       ? start === "https://" && URL.canParse(avatar)
@@ -283,40 +289,25 @@ export const SafetySchema = S.Struct({
 /** The decoded safety entry with sorted laws. */
 export type Safety = S.Schema.Type<typeof SafetySchema>;
 
-const SkillEntryEncodedSchema = S.Union([
-  S.String,
-  S.Struct({
-    name: S.String,
-    version: S.optionalKey(S.String),
-    required: S.optionalKey(S.Boolean),
-  }),
-]);
-
-const SkillEntryDecodedSchema = S.Struct({
+const SkillObjectSchema = S.Struct({
   name: S.String,
-  version: S.optional(S.String),
-  required: S.Boolean,
+  version: S.optionalKey(S.String),
+  required: S.Boolean.pipe(S.withDecodingDefaultTypeKey(Effect.succeed(false))),
 });
 
 /** A skill that the author recommends. It is optional unless `required` is true. */
-export type RecommendedSkill = S.Schema.Type<typeof SkillEntryDecodedSchema>;
+export type RecommendedSkill = S.Schema.Type<typeof SkillObjectSchema>;
 
 /** The recommended skills. A bare text in the manifest becomes the name of an optional skill. */
-export const RecommendedSkillsSchema = S.Array(SkillEntryEncodedSchema).pipe(
-  S.decodeTo(S.Array(SkillEntryDecodedSchema), {
-    decode: SchemaGetter.transform((entries) =>
-      entries.map((entry) =>
-        Predicate.isString(entry)
-          ? { name: entry, required: false }
-          : {
-              name: entry.name,
-              version: entry.version,
-              required: entry.required ?? false,
-            }
-      )
-    ),
-    encode: SchemaGetter.passthroughSubtype(),
-  })
+export const RecommendedSkillsSchema = S.Array(
+  S.Union([S.String, SkillObjectSchema]).pipe(
+    S.decodeTo(S.toType(SkillObjectSchema), {
+      decode: SchemaGetter.transform((skill) =>
+        Predicate.isString(skill) ? { name: skill, required: false } : skill
+      ),
+      encode: SchemaGetter.passthroughSubtype(),
+    })
+  )
 );
 
 const deviceMap = (field: string) => {
@@ -370,9 +361,7 @@ export const SoulManifestDataSchema = S.Struct({
   safety: S.optionalKey(SafetySchema),
   sensors: deviceMap("sensors"),
   actuators: deviceMap("actuators"),
-  recommendedSkills: RecommendedSkillsSchema.pipe(
-    S.withDecodingDefaultType(Effect.succeed([]))
-  ),
+  recommendedSkills: RecommendedSkillsSchema,
   includes: S.optionalKey(lenient("includes", OpenObjectSchema)),
   memory: S.optionalKey(lenient("memory", OpenObjectSchema)),
   rules: S.optionalKey(lenient("rules", OpenObjectSchema)),
@@ -431,22 +420,18 @@ export const ActiveSoulSchema = S.Struct({
 /** The decoded default soul. */
 export type ActiveSoul = S.Schema.Type<typeof ActiveSoulSchema>;
 
-/** What the user asks for with the arguments of `/soul`. */
-export const ParsedSoulCommandSchema = S.Union([
-  S.Struct({ action: S.Literal("help") }),
-  S.Struct({ action: S.Literal("deactivate") }),
-  S.Struct({
-    action: S.Literal("activate"),
-    soulName: S.String,
-    level: S.Number,
-  }),
-  S.Struct({ action: S.Literal("error"), message: S.String }),
-  S.Struct({
-    action: S.Literal("heartbeat"),
-    mode: HeartbeatModeSchema,
-    warning: S.optionalKey(S.String),
-  }),
-]);
-
-/** One request of the user, told apart by `action`. */
-export type ParsedSoulCommand = S.Schema.Type<typeof ParsedSoulCommandSchema>;
+/** What the user asks for with the arguments of `/soul`, told apart by `action`. */
+export type ParsedSoulCommand =
+  | { readonly action: "help" }
+  | { readonly action: "deactivate" }
+  | {
+      readonly action: "activate";
+      readonly soulName: string;
+      readonly level: number;
+    }
+  | { readonly action: "error"; readonly message: string }
+  | {
+      readonly action: "heartbeat";
+      readonly mode: HeartbeatMode;
+      readonly warning?: string;
+    };

@@ -3,7 +3,6 @@ import os from "node:os";
 import { Effect, Option, Schema as S } from "effect";
 import type { FileSystem } from "effect/FileSystem";
 import { Path } from "effect/Path";
-import { systemError } from "effect/PlatformError";
 import type { PlatformError } from "effect/PlatformError";
 
 import { FileSystemError, ManifestParseError } from "../errors";
@@ -78,19 +77,22 @@ const readError = (path: string) => (cause: PlatformError) =>
     cause,
   });
 
-const readRegularFile = (fs: FileSystem, path: string) =>
-  Effect.flatMap(fs.stat(path), ({ type }) =>
-    type === "File"
-      ? fs.readFileString(path)
-      : Effect.fail(
-          systemError({
-            _tag: "BadResource",
-            module: "FileSystem",
-            method: "readFileString",
-            description: "not a regular file",
-            pathOrDescriptor: path,
-          })
-        )
+const readRegularFile = (fs: FileSystem, realPath: string, path: string) =>
+  Effect.gen(function* readFile() {
+    const { type } = yield* fs.stat(realPath);
+
+    if (type !== "File") {
+      return yield* new FileSystemError({
+        message: `Failed to read ${path}: BadResource`,
+        path,
+      });
+    }
+
+    return yield* fs.readFileString(realPath);
+  }).pipe(
+    Effect.catchTag("PlatformError", (cause) =>
+      Effect.fail(readError(path)(cause))
+    )
   );
 
 /**
@@ -98,8 +100,7 @@ const readRegularFile = (fs: FileSystem, path: string) =>
  * Only the JSON syntax is checked. Callers decode the shape with their own schema.
  */
 export const readJsonFile = (fs: FileSystem, soulPath: string) =>
-  readRegularFile(fs, soulPath).pipe(
-    Effect.mapError(readError(soulPath)),
+  readRegularFile(fs, soulPath, soulPath).pipe(
     Effect.flatMap((content) =>
       Effect.try({
         try: () => S.decodeUnknownSync(S.Json)(JSON.parse(content)),
@@ -132,7 +133,7 @@ export const readSoulFile = (fs: FileSystem, folder: string, file: string) => {
       });
     }
 
-    return yield* readRegularFile(fs, realPath);
+    return yield* readRegularFile(fs, realPath, path);
   }).pipe(
     Effect.catchTag("PlatformError", (cause) =>
       Effect.fail(readError(path)(cause))

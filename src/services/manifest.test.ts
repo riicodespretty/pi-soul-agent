@@ -83,6 +83,7 @@ describe("the paths of a manifest", () => {
         "~/soul.md",
         "%2e%2e/soul.md",
         "日本/魂.md",
+        "img/http:x.png",
       ];
 
       await inOrder(paths, async (path) => {
@@ -141,8 +142,10 @@ describe("files.avatar", () => {
     "HTTP://EXAMPLE.COM/face.png",
     "http://",
     "https://",
+    "http:/example.com/face.png",
     "https:/example.com/face.png",
     "ftp://example.com/face.png",
+    "h2://x",
     "file:///etc/passwd",
     "file:/etc/passwd",
     "data:image/png;base64,iVBORw0KGgo=",
@@ -162,6 +165,107 @@ describe("files.avatar", () => {
     await expect(
       altOf({ avatar: "face.png", avatarAlt: "A calm face" })
     ).resolves.toBe("A calm face");
+  });
+});
+
+describe("a manifest", () => {
+  it("with only a name gets a default for each other field", async () => {
+    const { manifest, warnings } = await decode({ name: "zen" });
+
+    expect(manifest).toStrictEqual({
+      specVersion: "0.5",
+      type: "persona",
+      name: "zen",
+      displayName: "Unknown",
+      version: "1.0.0",
+      description: "",
+      author: { name: "Unknown" },
+      license: "MIT",
+      tags: [],
+      category: "general",
+      compatibility: { models: [], frameworks: [] },
+      allowedTools: [],
+      files: { soul: "SOUL.md", avatarAlt: "Unknown" },
+      deprecated: false,
+      environment: "virtual",
+      interactionMode: ["text"],
+      sensors: {},
+      actuators: {},
+      recommendedSkills: [],
+    });
+    expect(warnings).toStrictEqual([]);
+  });
+
+  it("without a name gets the name unknown", async () => {
+    await expect(decode({})).resolves.toHaveProperty(
+      "manifest.name",
+      "unknown"
+    );
+  });
+
+  it("gets a default for what its author, compatibility and safety leave out", async () => {
+    const { manifest } = await decode({
+      author: { github: "TomLeeLive" },
+      compatibility: { openclaw: ">=1.0" },
+      safety: { physical: { contactPolicy: "full-contact" } },
+    });
+
+    expect(manifest.author).toStrictEqual({
+      name: "Unknown",
+      github: "TomLeeLive",
+    });
+    expect(manifest.compatibility).toStrictEqual({
+      openclaw: ">=1.0",
+      models: [],
+      frameworks: [],
+    });
+    expect(manifest.safety).toStrictEqual({
+      physical: { contactPolicy: "full-contact" },
+      laws: [],
+    });
+  });
+
+  it("recommends a skill as optional, unless it says that the skill is required", async () => {
+    const { manifest } = await decode({
+      skills: [
+        "review",
+        { name: "test", version: "^1.0.0" },
+        { name: "deploy", version: "2.0.0", required: true },
+      ],
+    });
+
+    expect(manifest.recommendedSkills).toStrictEqual([
+      { name: "review", required: false },
+      { name: "test", version: "^1.0.0", required: false },
+      { name: "deploy", version: "2.0.0", required: true },
+    ]);
+  });
+
+  it.each(["review", null, { name: "review" }])(
+    "with the skills %j recommends none",
+    async (skills) => {
+      await expect(decode({ skills })).resolves.toHaveProperty(
+        "manifest.recommendedSkills",
+        []
+      );
+    }
+  );
+
+  it.each([
+    "compatibility.openclaw",
+    "disclosure.summary",
+    "author.github",
+    "author.email",
+  ])("is invalid with a number in %s", async (field) => {
+    await expect(errorOf(manifestWith(field, 5))).resolves.toContain(
+      `at ${quote(field)}`
+    );
+  });
+
+  it("is invalid with a number as the version of a skill", async () => {
+    await expect(
+      errorOf({ skills: [{ name: "review", version: 5 }] })
+    ).resolves.toContain('at ["recommendedSkills"][0]["version"]');
   });
 });
 
