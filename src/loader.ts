@@ -21,6 +21,11 @@ const SKIPPED_NAME = /^\.|^_backup$|\p{Cc}/u;
 
 const ManifestNameSchema = S.Struct({ name: S.String });
 
+/** Logs why a file cannot be read, and goes on without it. */
+const logAndLeaveOut = Effect.catch(({ message }: { readonly message: string }) =>
+  Effect.logWarning(`[loader] ${message}`),
+);
+
 export interface LoadedSoul {
   /** The folder name of the soul in its search folder: `<name>` or `<owner>/<name>`. */
   readonly key: string;
@@ -103,14 +108,14 @@ export class SoulSpecLoader extends Context.Service<SoulSpecLoader>()("app/SoulS
           if (!standardFile) return Effect.void;
           return readAndSet(field, standardFile).pipe(
             Effect.when(fs.exists(`${path}/${standardFile}`)),
-            Effect.catch(({ message }) => Effect.logWarning(`[loader] ${message}`)),
+            logAndLeaveOut,
           );
         };
 
         const { files, examples } = manifest;
         yield* readNamedOrStandard("soulContent", 2, files.soul);
         yield* readNamedOrStandard("identityContent", 2, files.identity, "IDENTITY.md");
-        yield* readNamedOrStandard("rulesContent", 2, files.rules, "RULES.md");
+        yield* readNamedOrStandard("rulesContent", 2, files.rules, "RULES.md").pipe(logAndLeaveOut);
         yield* readNamedOrStandard("agentsContent", 3, files.agents, "AGENTS.md");
         yield* readNamedOrStandard("styleContent", 3, files.style, "STYLE.md");
         yield* readNamedOrStandard("heartbeatContent", 3, files.heartbeat, "HEARTBEAT.md");

@@ -497,11 +497,10 @@ describe("SoulSpecLoader.load", () => {
 describe("the files of a soul", () => {
   const ZEN = "~/.pi/agent/souls/zen";
 
-  /** Each field that names a text file, with the level that reads the file. */
-  const NAMED_TEXTS = [
+  /** Each field whose file a soul needs, with the level that reads the file. */
+  const NEEDED_TEXTS = [
     { place: "files.soul", level: 2 },
     { place: "files.identity", level: 2 },
-    { place: "files.rules", level: 2 },
     { place: "files.agents", level: 3 },
     { place: "files.style", level: 3 },
     { place: "files.heartbeat", level: 3 },
@@ -576,7 +575,7 @@ describe("the files of a soul", () => {
     });
   });
 
-  it.each(NAMED_TEXTS)(
+  it.each(NEEDED_TEXTS)(
     "stop a load at level $level, when $place names a missing one",
     async ({ place, level }) => {
       const { at, load, loadError } = openLoader({
@@ -626,7 +625,7 @@ describe("the files of a soul", () => {
     expect(warnings).toHaveLength(1);
   });
 
-  it.each(NAMED_TEXTS)(
+  it.each(NEEDED_TEXTS)(
     "are not read through a link that leads out of the folder, in $place",
     async ({ place, level }) => {
       const at = stubFolders({ [`${ZEN}/SOUL.md`]: "Breathe.", "~/private/secret.md": "secret" });
@@ -709,6 +708,23 @@ describe("the files of a soul", () => {
       [`[loader] Failed to read ${at(ZEN)}/RULES.md: a link leads out of the soul folder`, {}],
       [`[loader] Failed to read ${at(ZEN)}/STYLE.md: BadResource`, {}],
     ]);
+  });
+
+  it.each([
+    { file: "missing.md", reason: "NotFound" },
+    { file: "docs", reason: "BadResource" },
+    { file: "secret.md", reason: "a link leads out of the soul folder" },
+  ])("are left out and logged, when files.rules names $file: $reason", async ({ file, reason }) => {
+    const { at, load, warnings } = openLoader({
+      [`${ZEN}/soul.json`]: JSON.stringify({ files: { rules: file } }),
+      [`${ZEN}/SOUL.md`]: "Breathe.",
+      [`${ZEN}/docs/rules.md`]: "",
+      "~/private/secret.md": "secret",
+    });
+    fs.symlinkSync(at("~/private/secret.md"), at(`${ZEN}/secret.md`));
+
+    expect(textsOf(await load("zen", 2))).toEqual({ soulContent: "Breathe." });
+    expect(warnings).toEqual([[`[loader] Failed to read ${at(ZEN)}/${file}: ${reason}`, {}]]);
   });
 
   it.each(["face.png", "missing.png", "link.png", "https://example.com/face.png"])(

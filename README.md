@@ -232,6 +232,8 @@ The plugin reads SoulSpec 0.5, 0.5.3 and the draft of 0.6. The [specification](h
 | `safety.laws`                                                                       | `/soul-info` lists them by priority. The model of a virtual soul does not get them from here, so write them into `SOUL.md` too, as SoulSpec advises.       |
 | `deprecated`, `supersededBy`                                                        | `/soul` shows a warning and names the successor.                                                                                                           |
 
+When a text file that `files` or `examples` names is missing, the soul does not load. The exception is `files.rules`: the soul then loads without these rules, and the log of OMP says so.
+
 A soul with `"type": "pack"` loads like any other. The plugin does not use its skills, tools and memory.
 
 ---

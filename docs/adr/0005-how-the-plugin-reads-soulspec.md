@@ -26,7 +26,12 @@ The plugin reads only regular files, also for `soul.json`. A read of a pipe or a
 
 When the manifest does not name them, the plugin reads `SOUL.md`, `IDENTITY.md`, `RULES.md`, `AGENTS.md`, `STYLE.md` and `HEARTBEAT.md` if they exist in the folder. It reads `USER_TEMPLATE.md` and the examples only when the manifest names them.
 
-A file that the manifest names must be there. If it is missing, the load fails at the level that reads the file. `SOUL.md` must always be there from Level 2, because a soul without its text has nothing to say. Any other standard file that the manifest does not name, and that cannot be read, is logged and left out.
+A file that the manifest names must be there. If it is missing, the load fails at the level that reads the file. `SOUL.md` must always be there from Level 2, because a soul without its text has nothing to say.
+
+Two kinds of files do not stop a soul when they cannot be read. The plugin leaves them out and logs the reason:
+
+- **A standard file that the manifest does not name**, except `SOUL.md`.
+- **The file in `files.rules`.** Version 1.2.1 ignored this field, and a soul that it loaded must keep loading.
 
 ### The key comes first, then the name in the manifest
 
@@ -69,8 +74,8 @@ A pack of SoulSpec 0.6 must hold a `SOUL.md` too, so it loads like any other sou
 
 ## Consequences
 
-- Some souls that 1.2.1 loaded no longer load: a soul with a path or a link that leads out of its folder, and at Levels 2 and 3 a soul without a `SOUL.md`.
-- `/soul` compares names exactly. On macOS, `/soul Coder` found the folder `coder` before. Now it does not.
+- Some souls that 1.2.1 loaded no longer load: a soul with a path that leads out of its folder, a soul that needs a file behind a link that leads out, and at Levels 2 and 3 a soul with an empty `files.soul` and no `SOUL.md`.
+- `/soul` compares names exactly. On macOS, `/soul Coder` found the folder `coder` before. Now it does not. The same is true for a letter with an accent, when the typed name and the folder name have it in different Unicode forms.
 - Hidden folders and the folder `_backup`, where ClawSouls keeps old copies, are not searched any more. Neither is a folder with control characters in its name, because tab completion would put them into the input line.
 - `~/.omp/agent/souls` and `~/.clawsouls/souls` are new and come before older folders. A soul there wins over one with the same key in an older folder.
 - When the author of a virtual soul wrote the laws only into `soul.json`, the model does not know them. Only `/soul-info` shows them.
