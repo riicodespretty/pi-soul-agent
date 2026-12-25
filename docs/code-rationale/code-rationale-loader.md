@@ -8,7 +8,7 @@ When two folders hold a soul with the same key or the same manifest name, the fi
 
 ## An unreadable entry keeps its key
 
-`kindOfEntry` calls an entry `unreadable` when the plugin cannot look at it, for example a broken link or a folder without the right to open it. `keysIn` still returns its key. If it left the key out, a soul with the same key in a later folder would take its place, and the user would get another soul without a notice. Now the load fails and names the problem.
+`kindOfEntry` says if an entry holds a key, and if it is a folder that can hold other souls. An entry that the plugin cannot look at holds its key, for example a broken link or a folder without the right to open it. If it left the key out, a soul with the same key in a later folder would take its place, and the user would get another soul without a notice. Now the load fails and names the problem.
 
 ## Some names are skipped
 

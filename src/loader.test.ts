@@ -7,7 +7,9 @@ import { Effect } from "effect";
 import { SoulLoadError } from "./errors";
 import { stubFolders } from "./folders.test-utils";
 import { inOrder } from "./in-order.test-utils";
+import { SoulSpecLoader } from "./loader";
 import { keysOf, openLoader, recordCalls, textsOf } from "./loader.test-utils";
+import { ActiveSoulPersistence } from "./persistence";
 
 const SEARCH_FOLDERS = [
   "~/.omp/agent/souls",
@@ -19,6 +21,15 @@ const SEARCH_FOLDERS = [
   ".pi/souls",
   "./souls",
 ];
+
+describe(SoulSpecLoader, () => {
+  it("has its own service key, so that no other service replaces it", () => {
+    const keys = [SoulSpecLoader.key, ActiveSoulPersistence.key];
+
+    expect(new Set(keys).size).toBe(2);
+    expect(keys).not.toContain("");
+  });
+});
 
 describe("SoulSpecLoader.load", () => {
   it("takes a soul from the first of the eight search folders that has its key", async () => {
@@ -280,7 +291,7 @@ describe("SoulSpecLoader.load", () => {
   });
 
   it("loads a soul without the odd values of its manifest, and logs each of them", async () => {
-    const { list, load, warnings } = openLoader({
+    const { at, list, load, warnings } = openLoader({
       "souls/zen/soul.json": JSON.stringify({
         safety: {
           laws: [
@@ -301,7 +312,7 @@ describe("SoulSpecLoader.load", () => {
     });
     expect(manifest).not.toHaveProperty("registry");
 
-    const context = { file: "./souls/zen/soul.json" };
+    const context = { file: at("souls/zen/soul.json") };
 
     expect(warnings).toStrictEqual([
       [expect.stringContaining("Ignored safety.laws.scope: "), context],

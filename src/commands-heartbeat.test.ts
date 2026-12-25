@@ -53,7 +53,7 @@ describe("heartbeatMode persistence round-trip", () => {
       Effect.gen(function* saveAndLoad() {
         stubFolders();
         const persistence = yield* ActiveSoulPersistence;
-        yield* persistence.save("zen", 3, 10);
+        yield* persistence.save("zen", 3, 10, "/souls/zen");
         const loaded = yield* persistence.load();
 
         expect(
@@ -214,6 +214,17 @@ describe("/soul-heartbeat (manual grounding of the active soul)", () => {
         level: "info",
       },
     ]);
+  });
+
+  it("shows why the default soul cannot be loaded", async () => {
+    const { notices, sent } = await groundManually(activeZen(3, "lite"));
+
+    const message: unknown = expect.stringMatching(
+      /^Error running manual heartbeat: SoulLoadError: The default soul did not load\. /u
+    );
+
+    expect(sent).toStrictEqual([]);
+    expect(notices).toStrictEqual([{ level: "error", message }]);
   });
 
   it("active soul below Level 3 resolves to a level-too-low refusal carrying the level", async () => {

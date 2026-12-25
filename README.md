@@ -189,6 +189,8 @@ The plugin looks in these folders. If two of them have a soul with the same name
 
 A soul is a folder with a `soul.json`. Its folder name is its name for `/soul`. A soul can also lie one level deeper, in a folder of its author: its name is then `<author>/<name>`. `/soul` also accepts the `name` from the `soul.json`. Upper and lower case matter.
 
+A new session loads the default soul only from the folder where you chose it, so a soul of one project does not load in another one. `/soul <name>` searches all folders.
+
 The plugin skips folders without a `soul.json`, hidden folders, folders with control characters in their name, and `_backup`, where the ClawSouls tool keeps old copies.
 
 ### Write a soul
@@ -303,11 +305,17 @@ vp install
 vp check
 bunx tsc --noEmit
 bun run test
+bun run test --coverage
+vp run test.mutation
 ```
 
 - `vp check` checks the format, the lint rules and the types.
 - `bunx tsc --noEmit` checks the types with TypeScript itself.
 - `bun run test` runs all tests, some of them in real OMP sessions. Do not use `bun test`. It starts Bun's own test runner, and that one cannot run these tests.
+- `bun run test --coverage` runs the same tests, and fails when they do not reach all of the code.
+- `vp run test.mutation` makes small changes to the code, and fails when the tests do not notice one of them. It takes six to eight minutes.
+
+CI runs all of these checks on each pull request.
 
 OMP does not load the `.pi/extensions` folder of a project by itself. To try your checkout, name the file:
 

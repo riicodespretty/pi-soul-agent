@@ -74,6 +74,15 @@ describe("SoulSpecLoader.list", () => {
     expect(warnings).toStrictEqual([]);
   });
 
+  it("finds souls whose folder names only resemble that of the backups", async () => {
+    const { list } = openLoader({
+      "~/.openclaw/souls/_backup2/soul.json": "{}",
+      "~/.openclaw/souls/old_backup/soul.json": "{}",
+    });
+
+    expect(keysOf(await list())).toStrictEqual(["_backup2", "old_backup"]);
+  });
+
   it("does not look for souls inside a soul", async () => {
     const { list } = openLoader({
       "~/.pi/agent/souls/zen/soul.json": "{}",

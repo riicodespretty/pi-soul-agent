@@ -23,6 +23,8 @@ const sharedPlugins = {
 
 const coreRules = new Map(Object.entries(core.rules ?? {}));
 
+const SOURCE_FILES = [".pi/**/*.ts", "src/**/*.ts"];
+
 const TEST_FILES = ["**/*.test.ts", "**/*.test-utils.ts", "test/**/*.ts"];
 
 const REAL_SIGNAL =
@@ -58,7 +60,7 @@ export default defineConfig({
     options: { denyWarnings: true, typeAware: true, typeCheck: true },
     overrides: [
       {
-        files: ["src/**/*.ts", ".pi/**/*.ts"],
+        files: SOURCE_FILES,
         rules: {
           ...documentationRules,
           "jsdoc/require-param": "off",
@@ -79,7 +81,7 @@ export default defineConfig({
         rules: { "max-classes-per-file": ["error", 3] },
       },
       {
-        files: ["src/**/*.ts", ".pi/**/*.ts"],
+        files: SOURCE_FILES,
         rules: {
           "no-restricted-imports": [
             "error",
@@ -154,6 +156,24 @@ export default defineConfig({
     "*": "vp check --fix",
   },
   test: {
-    exclude: ["src/.**/**/*", "node_modules/**/*"],
+    coverage: {
+      exclude: ["**/*.test.ts", "**/*.test-utils.ts", "**/*.fixture.ts"],
+      include: SOURCE_FILES,
+      provider: "v8",
+      reportOnFailure: true,
+      reporter: ["text", "json-summary", "json"],
+      thresholds: {
+        branches: 100,
+        functions: 100,
+        lines: 100,
+        statements: 100,
+      },
+    },
+    exclude: [
+      ".stryker-tmp/**",
+      "src/.**/**/*",
+      "node_modules/**/*",
+      ...(process.env.STRYKER_MUTATOR_WORKER === undefined ? [] : ["test/**"]),
+    ],
   },
 });

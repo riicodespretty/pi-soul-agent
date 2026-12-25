@@ -55,17 +55,17 @@ export const parseSoulCommandArgs: (args: string) => ParsedSoulCommand = (
     return { action: "deactivate" };
   }
 
-  const heartbeatValue = /^--heartbeat\s+(?<value>\S+)$/iu.exec(trimmed)?.groups
-    ?.value;
+  const heartbeat = /^--heartbeat\s+(?<value>\S+)$/iu.exec(trimmed);
 
-  if (heartbeatValue !== undefined) {
-    return parseHeartbeatValue(heartbeatValue.toLowerCase());
+  if (heartbeat) {
+    return parseHeartbeatValue(heartbeat[1].toLowerCase());
   }
 
-  const level =
-    /--level\s*=\s*(?<level>\d+)/iu.exec(trimmed)?.groups?.level ??
-    /--level\s+(?<level>\d+)/iu.exec(trimmed)?.groups?.level ??
-    "2";
+  const levelMatch =
+    /--level\s*=\s*(?<level>\d+)/iu.exec(trimmed) ??
+    /--level\s+(?<level>\d+)/iu.exec(trimmed);
+
+  const level = levelMatch?.[1] ?? "2";
 
   return {
     action: "activate",
@@ -94,7 +94,7 @@ export const notifyFailure = (ctx: ExtensionContext, headline: string) =>
   );
 
 const soulLineParts = ({ key, manifest }: LoadedSoul) => {
-  const summary = manifest.disclosure?.summary ?? manifest.description ?? "";
+  const summary = manifest.disclosure?.summary ?? manifest.description;
 
   const namePart =
     manifest.displayName === key ? key : `${key} — ${manifest.displayName}`;
@@ -159,7 +159,7 @@ export const registerSoulCommand = (
       if (prefix.startsWith("-")) {
         const flagCompletions = [];
 
-        if ("--clear".startsWith(prefix) || "-c".startsWith(prefix)) {
+        if ("--clear".startsWith(prefix) || prefix === "-c") {
           flagCompletions.push({
             value: "--clear",
             label: "--clear, -c",
@@ -167,7 +167,7 @@ export const registerSoulCommand = (
           });
         }
 
-        if ("--help".startsWith(prefix) || "-h".startsWith(prefix)) {
+        if ("--help".startsWith(prefix) || prefix === "-h") {
           flagCompletions.push({
             value: "--help",
             label: "--help, -h",
@@ -175,10 +175,7 @@ export const registerSoulCommand = (
           });
         }
 
-        if (
-          "--heartbeat ".startsWith(prefix) ||
-          "--heartbeat ".toLowerCase().startsWith(prefix.toLowerCase())
-        ) {
+        if ("--heartbeat ".startsWith(prefix.toLowerCase())) {
           flagCompletions.push(
             {
               value: "--heartbeat lite",

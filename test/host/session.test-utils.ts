@@ -108,6 +108,36 @@ export type OpenHost = (options?: HostOptions) => Promise<Host>;
 /** Runs in sessions that it opens itself, and rejects when the model reads something unexpected. */
 export type Scenario = (open: OpenHost) => Promise<void>;
 
+const SOUL_FOLDERS = {
+  home: path.join(home, ".pi/agent/souls"),
+  project: path.join(project, ".pi/souls"),
+};
+
+/** Writes a soul whose persona and heartbeat have the letter `name`. Returns its folder. */
+export const writeSoul = (
+  place: "home" | "project",
+  key: string,
+  name: string
+) => {
+  const folder = path.join(SOUL_FOLDERS[place], key);
+
+  const manifest = {
+    specVersion: "0.5",
+    name: key,
+    displayName: `Soul ${name}`,
+    version: "1.0.0",
+    description: `Test soul ${name}`,
+    files: { soul: "SOUL.md", heartbeat: "HEARTBEAT.md" },
+  };
+
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(path.join(folder, "soul.json"), JSON.stringify(manifest));
+  fs.writeFileSync(path.join(folder, "SOUL.md"), `# Persona ${name}\n`);
+  fs.writeFileSync(path.join(folder, "HEARTBEAT.md"), `Beat ${name}\n`);
+
+  return folder;
+};
+
 const prepareHome = () => {
   const temporary = fs.realpathSync(os.tmpdir());
 
@@ -122,22 +152,7 @@ const prepareHome = () => {
   process.chdir(project);
 
   for (const letter of ["a", "b"]) {
-    const name = letter.toUpperCase();
-    const folder = path.join(home, ".pi/agent/souls", `soul-${letter}`);
-
-    const manifest = {
-      specVersion: "0.5",
-      name: `soul-${letter}`,
-      displayName: `Soul ${name}`,
-      version: "1.0.0",
-      description: `Test soul ${name}`,
-      files: { soul: "SOUL.md", heartbeat: "HEARTBEAT.md" },
-    };
-
-    fs.mkdirSync(folder, { recursive: true });
-    fs.writeFileSync(path.join(folder, "soul.json"), JSON.stringify(manifest));
-    fs.writeFileSync(path.join(folder, "SOUL.md"), `# Persona ${name}\n`);
-    fs.writeFileSync(path.join(folder, "HEARTBEAT.md"), `Beat ${name}\n`);
+    writeSoul("home", `soul-${letter}`, letter.toUpperCase());
   }
 };
 

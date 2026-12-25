@@ -1,13 +1,20 @@
 import os from "node:os";
 
+import { layer as NodeFileSystemLayer } from "@effect/platform-node/NodeFileSystem";
 import { layer as NodePathLayer } from "@effect/platform-node/NodePath";
 import { describe, it, expect, afterEach } from "@effect/vitest";
 import { Effect, Schema } from "effect";
+import { FileSystem } from "effect/FileSystem";
 import { vi } from "vitest";
 
 import { ManifestParseError } from "../errors";
-import { DEFAULT_SOURCE } from "../folders.test-utils";
-import { resolveOsHomeDir, expandHome, parseManifest } from "./soul-fs";
+import { DEFAULT_SOURCE, stubFolders } from "../folders.test-utils";
+import {
+  resolveOsHomeDir,
+  expandHome,
+  parseManifest,
+  readJsonFile,
+} from "./soul-fs";
 
 describe(resolveOsHomeDir, () => {
   afterEach(() => {
@@ -106,6 +113,41 @@ describe(expandHome, () => {
         expect(result).toBe("~other/path");
       })
   );
+});
+
+const readFailure = async (file: string) =>
+  await Effect.runPromise(
+    Effect.gen(function* readBadFile() {
+      const fs = yield* FileSystem;
+
+      return yield* Effect.flip(readJsonFile(fs, file));
+    }).pipe(Effect.provide(NodeFileSystemLayer))
+  );
+
+describe(readJsonFile, () => {
+  it("tells a file with a JSON error from a file that it cannot read", async () => {
+    const at = stubFolders({ "souls/a/soul.json": "{" });
+
+    await expect(readFailure(at("souls/a/soul.json"))).resolves.toMatchObject({
+      _tag: "ManifestParseError",
+      path: at("souls/a/soul.json"),
+    });
+    await expect(readFailure(at("souls/b/soul.json"))).resolves.toMatchObject({
+      _tag: "FileSystemError",
+      message: `Failed to read ${at("souls/b/soul.json")}: NotFound`,
+      path: at("souls/b/soul.json"),
+    });
+  });
+
+  it("does not read a folder", async () => {
+    const at = stubFolders({ "souls/a/soul.json": "{}" });
+
+    await expect(readFailure(at("souls/a"))).resolves.toMatchObject({
+      _tag: "FileSystemError",
+      message: `Failed to read ${at("souls/a")}: BadResource`,
+      path: at("souls/a"),
+    });
+  });
 });
 
 const SOURCE: Readonly<Record<string, Schema.Json>> = Schema.decodeUnknownSync(

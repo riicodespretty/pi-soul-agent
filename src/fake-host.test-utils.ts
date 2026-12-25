@@ -96,9 +96,10 @@ export const createBranch = () => {
 /**
  * One fake OMP session. It records what the user sees in `notices`, and what the model receives
  * in `sent`. `branch` has the session entries that the handlers see. `prompt` returns the result
- * without its undefined fields, because OMP reads them like missing ones.
+ * without its undefined fields, because OMP reads them like missing ones. `context` is what each
+ * handler receives, and `hasUI: false` makes it the context of a host that cannot show notices.
  */
-export const createFakeHost = () => {
+export const createFakeHost = ({ hasUI = true } = {}) => {
   const handlers = new Map<string, EventHandler[]>();
   const commands = new Map<string, CommandOptions>();
   const notices: Notice[] = [];
@@ -138,8 +139,8 @@ export const createFakeHost = () => {
 
   // SAFETY: the extension uses only `hasUI`, `ui.notify`, `sessionManager.getBranch` and `getSystemPrompt` of OMP's context.
   const context = {
+    hasUI,
     getSystemPrompt: () => currentPrompt,
-    hasUI: true,
     sessionManager: { getBranch: branch.getBranch },
     ui: {
       notify: (message: string, level: string) => {
@@ -161,6 +162,7 @@ export const createFakeHost = () => {
 
   return {
     branch,
+    context,
     emit,
     logger,
     notices,
@@ -168,6 +170,10 @@ export const createFakeHost = () => {
     sent,
     complete: (command: string, prefix: string) =>
       commands.get(command)?.getArgumentCompletions?.(prefix),
+    descriptions: () =>
+      Object.fromEntries(
+        [...commands].map(([name, { description }]) => [name, description])
+      ),
     nextNotice: async () => {
       await once(screen, "notice");
     },

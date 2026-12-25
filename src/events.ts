@@ -106,6 +106,8 @@ const isInBackground = S.is(
   S.Struct({ async: S.Struct({ state: S.Literal("running") }) })
 );
 
+const isFailedCall = S.is(S.Struct({ stopReason: S.Literal("error") }));
+
 /**
  * Register the `turn_end` event handler.
  * Counts the turn, and sends a changed soul or a heartbeat before the next call of the run.
@@ -116,8 +118,7 @@ export const registerTurnEndHandler = (
   session: SoulSession
 ) => {
   pi.on("turn_end", async ({ message, toolResults }, ctx) => {
-    const isAnswer =
-      message.role !== "assistant" || message.stopReason !== "error";
+    const isAnswer = !isFailedCall(message);
 
     const runGoesOn =
       isAnswer &&

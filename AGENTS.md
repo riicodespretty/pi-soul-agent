@@ -65,10 +65,16 @@ bunx tsc --noEmit                                 # types, checked by TypeScript
 bun run test                                      # all tests
 bun run test src/events.test.ts                   # one file
 bun run test --exclude test/host.test.ts          # without the real OMP sessions, which take the most time
+bun run test --coverage                           # all tests with coverage, about half a minute
+vp run test.mutation                              # mutation tests of all files, six to eight minutes
+vp run test.mutation --mutate src/loader.ts       # mutation tests of one file
 omp --no-extensions --extension .pi/extensions/soul.ts   # OMP with this checkout and no installed plugin
 ```
 
 - `bun test` is another command. It starts Bun's own test runner, which cannot run these tests.
+- Coverage and the mutation score must be 100. The reports are in `coverage/` and `reports/mutation/`, and git ignores both.
+- A Stryker worker leaves out `test/`, so only the unit tests in `src/` can detect a mutant.
+- `// Stryker disable` is not allowed, because it is a suppression. Add a test for what a user or a caller can see, or remove the code that has no effect.
 - There is no build and no dev server. OMP runs the TypeScript files.
 - The config of Ultracite is a part of `vite.config.ts`. There is no `oxlint.config.ts` and no `oxfmt.config.ts`.
 - `typescript` stays at version 6, because the lint plugins `github` and `sonarjs` do not load with version 7. `vp check` checks the types with version 7 all the same. `bunx ultracite doctor` does not notice a plugin that does not load, so run `vp check` after each upgrade.
@@ -107,10 +113,10 @@ Each handler asks the session state or a service for an Effect, maps the result 
 - A session and its subagents share one process. Put session state into `src/session-soul.ts`, never at module level.
 - **The `turn_end` handler must not pause.** OMP does not wait for it, so a file read there makes every message late. See `docs/code-rationale/code-rationale-events.md`.
 - **No handler for `tool_call`, `tool_result` or the tool approvals.** One such handler turns off OMP's early start of subagents for every user. A host scenario checks it.
-- Souls load from eight ordered folders, **first match wins**: `SOUL_SEARCH_PATHS` in `src/loader.ts`. The key of a soul is its folder name, and the name in its manifest can differ.
+- Souls load from eight ordered folders, **first match wins**: `SOUL_SEARCH_PATHS` in `src/loader.ts`. The key of a soul is its folder name, and the name in its manifest can differ. The saved default soul is an exception: `loadSaved` reads it only from its `origin`, or only from the five home folders when the file has no `origin`.
 - `/soul-list` leaves out a broken soul and logs it to `~/.omp/logs/`. `/soul <name>` shows the reason.
 - `/soul <name>` loads level 2 when no level is given, and heartbeats need level 3.
-- `vitest` in `package.json` must stay at the version that `vite-plus` uses.
+- `vitest` in `package.json` must stay at the version that `vite-plus` uses. `@vitest/coverage-v8` must have the same version as `vitest`.
 
 ## Testing pattern
 

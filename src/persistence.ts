@@ -19,7 +19,8 @@ export class ActiveSoulPersistence extends Context.Service<ActiveSoulPersistence
       const save = (
         soul: string,
         level: number,
-        heartbeatMode: HeartbeatMode
+        heartbeatMode: HeartbeatMode,
+        origin: string
       ) =>
         Effect.gen(function* writeActiveSoul() {
           const path = yield* Path;
@@ -30,7 +31,14 @@ export class ActiveSoulPersistence extends Context.Service<ActiveSoulPersistence
           );
 
           const updatedAt = Date.now();
-          const data: ActiveSoul = { soul, level, updatedAt, heartbeatMode };
+
+          const data: ActiveSoul = {
+            soul,
+            origin,
+            level,
+            updatedAt,
+            heartbeatMode,
+          };
 
           yield* fs.writeFileString(filePath, JSON.stringify(data, null, 2));
         }).pipe(

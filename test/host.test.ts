@@ -25,6 +25,7 @@ const PROCESS_OF: Record<ScenarioName, number> = {
   "/clear puts the soul of the session into the head": 1,
 
   "a new session starts with the saved soul, and not with the soul of the last one": 2,
+  "a new session takes no project soul in place of a saved soul that is gone": 2,
   "a fork keeps the head and the soul message": 2,
   "a fork during a tool on a beat turn starts no call": 2,
   "a fork during a tool after /soul b starts no call": 2,

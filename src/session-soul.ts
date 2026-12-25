@@ -1,5 +1,9 @@
-import type { SessionEntry } from "@oh-my-pi/pi-coding-agent";
-import { Deferred, Effect, Option, Schema as S } from "effect";
+import type {
+  CompactionEntry,
+  CustomMessageEntry,
+  SessionEntry,
+} from "@oh-my-pi/pi-coding-agent";
+import { Deferred, Effect, Option, Predicate, Schema as S } from "effect";
 import type { Path } from "effect/Path";
 
 import { FileSystemError } from "./errors";
@@ -83,13 +87,13 @@ interface KnownSoul {
 interface Conversation {
   head: { readonly prompt?: string; isFree: boolean };
   turns: number;
-  beat: "none" | "due" | "offered";
+  beat: "due" | "offered" | null;
   awaitsAnswer: boolean;
   queued?: { readonly prompt?: string };
 }
 
-const NEW_SCHEDULE = { turns: -1, beat: "none" } as const;
-const COMPACTED_SCHEDULE = { turns: 0, beat: "none" } as const;
+const NEW_SCHEDULE = { turns: -1, beat: null } as const;
+const COMPACTED_SCHEDULE = { turns: 0, beat: null } as const;
 
 const newConversation = (head?: Conversation["head"]) =>
   ({
@@ -100,28 +104,19 @@ const newConversation = (head?: Conversation["head"]) =>
 
 const FULL_RAMP = new Set([6, 18, 36]);
 
+const TURNS_PER_BEAT = {
+  off: Number.POSITIVE_INFINITY,
+  lite: 6,
+  full: 108,
+} as const;
+
 const isBeat = (mode: HeartbeatMode, turns: number) => {
-  if (turns < 1) {
-    return false;
-  }
+  const interval = Predicate.isNumber(mode) ? mode : TURNS_PER_BEAT[mode];
 
-  switch (mode) {
-    case "off": {
-      return false;
-    }
-
-    case "lite": {
-      return turns % 6 === 0;
-    }
-
-    case "full": {
-      return FULL_RAMP.has(turns) || turns % 108 === 0;
-    }
-
-    default: {
-      return turns % mode === 0;
-    }
-  }
+  return (
+    turns > 0 &&
+    (turns % interval === 0 || (mode === "full" && FULL_RAMP.has(turns)))
+  );
 };
 
 const SOUL_NOTICE = "soulspec";
@@ -146,18 +141,20 @@ const soulMessage = (soul: SessionSoul | undefined) =>
 
 const isSoulDetails = S.is(S.Struct({ prompt: S.String }));
 
-const lastCompactionIndex = (branch: readonly SessionEntry[]) =>
-  branch.findLastIndex(({ type }) => type === "compaction");
+const isCompaction = (entry: SessionEntry): entry is CompactionEntry =>
+  entry.type === "compaction";
+
+const isSoulNotice = (entry: SessionEntry): entry is CustomMessageEntry =>
+  entry.type === "custom_message" &&
+  (entry.customType === SOUL_NOTICE || entry.customType === NO_SOUL_NOTICE);
 
 const firstReadableIndex = (branch: readonly SessionEntry[]) => {
   const start =
     branch.findLastIndex(({ type }) => type === "reset_boundary") + 1;
 
-  const compactionAt = lastCompactionIndex(branch);
+  const compaction = branch.slice(start).findLast(isCompaction);
 
-  const compaction = branch[compactionAt];
-
-  if (compactionAt < start || compaction.type !== "compaction") {
+  if (!compaction) {
     return start;
   }
 
@@ -178,7 +175,7 @@ const firstReadableIndex = (branch: readonly SessionEntry[]) => {
     ({ id }) => id === providerReplayThroughEntryId
   );
 
-  return replacedAt === -1 ? compactionAt : replacedAt + 1;
+  return replacedAt === -1 ? branch.indexOf(compaction) : replacedAt + 1;
 };
 
 const isLastRead = (
@@ -186,18 +183,11 @@ const isLastRead = (
   head: Conversation["head"],
   branch: readonly SessionEntry[]
 ) => {
-  const noticeAt = branch.findLastIndex(
-    (entry) =>
-      entry.type === "custom_message" &&
-      (entry.customType === SOUL_NOTICE || entry.customType === NO_SOUL_NOTICE)
-  );
+  const notice = branch
+    .slice(firstReadableIndex(branch))
+    .findLast(isSoulNotice);
 
-  const notice = branch[noticeAt];
-
-  if (
-    noticeAt < firstReadableIndex(branch) ||
-    notice.type !== "custom_message"
-  ) {
+  if (!notice) {
     return head.prompt === prompt;
   }
 
@@ -227,11 +217,11 @@ const changeMessage = (
 const takeBeat = (
   conversation: Conversation,
   soul: SessionSoul | undefined,
-  next: "none" | "offered"
+  next: Conversation["beat"]
 ) => {
   const heartbeatContent = soul?.manifest.heartbeatContent;
 
-  const isTaken = conversation.beat !== "none" && hasText(heartbeatContent);
+  const isTaken = Boolean(conversation.beat) && hasText(heartbeatContent);
 
   if (isTaken) {
     conversation.beat = next;
@@ -258,7 +248,7 @@ const recordTurn = (
   }
 
   if (conversation.beat === "offered") {
-    conversation.beat = "none";
+    conversation.beat = null;
   }
 };
 
@@ -273,7 +263,7 @@ const messageAfterTurn = (
     conversation.queued = { prompt: soul?.prompt };
   }
 
-  return changed ?? takeBeat(conversation, soul, "none");
+  return changed ?? takeBeat(conversation, soul, null);
 };
 
 const messageAfterCompaction = (
@@ -282,7 +272,7 @@ const messageAfterCompaction = (
   history: SessionHistory
 ) => {
   const branch = history.getBranch();
-  const compactionAt = lastCompactionIndex(branch);
+  const compactionAt = branch.findLastIndex(isCompaction);
 
   const hadRead = isLastRead(
     soul?.prompt,
@@ -293,28 +283,32 @@ const messageAfterCompaction = (
   return hadRead ? changeMessage(conversation, soul, history) : undefined;
 };
 
-const loadSoul = (name: string, level: number, heartbeatMode: HeartbeatMode) =>
-  SoulSpecLoader.use((loader) => loader.load(name, level)).pipe(
-    Effect.map(
-      (soul) =>
-        ({
-          ...soul,
-          level,
-          heartbeatMode,
-          prompt: buildSystemPrompt(soul.manifest, level),
-        }) satisfies SessionSoul
-    )
-  );
+const toSessionSoul = (
+  soul: LoadedSoul,
+  level: number,
+  heartbeatMode: HeartbeatMode
+) =>
+  ({
+    ...soul,
+    level,
+    heartbeatMode,
+    prompt: buildSystemPrompt(soul.manifest, level),
+  }) satisfies SessionSoul;
 
 const loadSavedSoul: SoulEffect<SessionSoul | undefined> = Effect.gen(
   function* readSavedSoul() {
     const persistence = yield* ActiveSoulPersistence;
+    const loader = yield* SoulSpecLoader;
     const saved = yield* persistence.load();
 
     return Option.isNone(saved)
       ? undefined
-      : yield* loadSoul(
-          saved.value.soul,
+      : toSessionSoul(
+          yield* loader.loadSaved(
+            saved.value.soul,
+            saved.value.level,
+            saved.value.origin
+          ),
           saved.value.level,
           saved.value.heartbeatMode
         );
@@ -361,7 +355,7 @@ export const makeSoulSession = () => {
 
   const saveAndChange = (soul: SessionSoul) =>
     ActiveSoulPersistence.use((persistence) =>
-      persistence.save(soul.key, soul.level, soul.heartbeatMode)
+      persistence.save(soul.key, soul.level, soul.heartbeatMode, soul.path)
     ).pipe(
       Effect.map(() => {
         change(soul);
@@ -386,7 +380,10 @@ export const makeSoulSession = () => {
   const session: SoulSession = {
     current,
     activate: (name, level) =>
-      Effect.flatMap(loadSoul(name, level, "lite"), saveAndChange),
+      SoulSpecLoader.use((loader) => loader.load(name, level)).pipe(
+        Effect.map((soul) => toSessionSoul(soul, level, "lite")),
+        Effect.flatMap(saveAndChange)
+      ),
     deactivate: Effect.gen(function* clearAndChange() {
       const persistence = yield* ActiveSoulPersistence;
       yield* persistence.clear();

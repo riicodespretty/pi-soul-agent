@@ -35,9 +35,22 @@ Two kinds of files do not stop a soul when they cannot be read. The plugin leave
 
 ### The key comes first, then the name in the manifest
 
-The key of a soul is its folder name in a search folder: `<name>`, or `<owner>/<name>` one level deeper. `/soul` compares the text that the user typed with the keys of all souls, and then with the names in their manifests. It never builds a path from that text. The default soul stores the key, because each key belongs to one soul.
+The key of a soul is its folder name in a search folder: `<name>`, or `<owner>/<name>` one level deeper. `/soul` compares the text that the user typed with the keys of all souls, and then with the names in their manifests. It never builds a path from that text.
 
-The plugin searches eight folders, and the first one that has a key wins. A broken soul keeps its key, so a soul with the same key in a later folder does not take its place unnoticed. A soul whose key belongs to an earlier folder cannot be found by its manifest name, because its key would load the other soul in the next session.
+The plugin searches eight folders, and the first one that has a key wins. A broken soul keeps its key, so a soul with the same key in a later folder does not take its place unnoticed. A soul whose key belongs to an earlier folder cannot be found by its manifest name, because `/soul` and `/soul-list` name a soul by its key, and that key means the other soul.
+
+### The default soul loads only from its origin
+
+A key alone does not say which soul the user chose. When the soul was gone, or the user opened another project, a project folder with the same key or manifest name could supply the default soul. The text of a cloned project then went into the prompt, although nobody had typed `/soul` there. See [#27](https://github.com/riicodespretty/pi-soul-agent/issues/27).
+
+So the plugin saves the origin with the key: the absolute path where it found the soul. A new session reads the default soul only from there:
+
+- **The origin must be the folder of the key in a search folder of this session.** The five home folders are the same in every project, so a soul in one of them loads everywhere. The three project folders belong to the working folder, so a soul of one project loads only there. The plugin refuses any other origin, also when the soul is still in it.
+- **The key cannot lead out of a search folder.** A key with `..`, or an absolute path as a key, is refused.
+- **The origin is the path as found, without following links.** The plugin follows a link at each load. So the default soul stays when the link gets a new target.
+- **There is no second place to look.** When the soul cannot be read from its origin, the user sees a notice and the session has no soul. `/soul <name>` still searches all eight folders.
+
+A file from before this rule has no origin. The plugin then looks for the soul in the five home folders only, by its key and then by its manifest name. It does not rewrite the file. The next `/soul <name>` or `/soul --heartbeat` adds the origin. A file with an empty or relative origin is not valid, and counts as no default soul.
 
 ### Rules load with the persona
 
@@ -84,4 +97,6 @@ A pack of SoulSpec 0.6 must hold a `SOUL.md` too, so it loads like any other sou
 - `/soul` compares names exactly. On macOS, `/soul Coder` found the folder `coder` before. Now it does not. The same is true for a letter with an accent, when the typed name and the folder name have it in different Unicode forms.
 - Hidden folders and the folder `_backup`, where ClawSouls keeps old copies, are not searched any more. Neither is a folder with control characters in its name, because tab completion would put them into the input line.
 - Four search folders are new: `~/.omp/agent/souls`, `~/.clawsouls/souls`, `~/.openclaw/souls` and `.omp/souls`. Each comes before at least one older folder, and a soul in it wins over one with the same key there.
+- The default soul of one project does not load in another project. The user sees a notice there, and can choose a soul with `/soul <name>`. A subfolder of the project and another checkout of it, such as a git worktree, count as another project, because the project folders belong to the working folder.
+- When an old file without an origin names a soul in a project folder, the user must run `/soul <name>` once more.
 - When the author of a virtual soul wrote the laws only into `soul.json`, the model does not know them. Only `/soul-info` shows them.

@@ -47,7 +47,11 @@ const startHost = (files: Record<string, string>) => {
 };
 
 const turnWith = (
-  toolResults: { toolName: string; isError: boolean }[],
+  toolResults: {
+    toolName: string;
+    isError: boolean;
+    details?: { async: { state: string } };
+  }[],
   stopReason = "stop"
 ) => ({
   turnIndex: 0,
@@ -209,7 +213,12 @@ describe("the start of a session", () => {
   });
 
   it("counts the available souls when none is saved", async () => {
-    const { host } = startHost({ ...zen, "souls/alpha/soul.json": "{}" });
+    const { host } = startHost({
+      ...zen,
+      "souls/alpha/soul.json": "{}",
+      "souls/_backup/soul.json": "{}",
+      "souls/.trash/soul.json": "{}",
+    });
 
     await host.emit("session_start");
 
@@ -227,7 +236,7 @@ describe("the start of a session", () => {
     await host.emit("session_start");
 
     const message: unknown = expect.stringMatching(
-      /^Error in session_start: SoulLoadError: Failed to parse .*\/zen\/soul\.json: .*JSON/u
+      /^Error in session_start: SoulLoadError: The default soul did not load\. Choose a soul with \/soul <name>\. Failed to parse .*\/zen\/soul\.json: .*JSON/u
     );
 
     expect(host.notices).toStrictEqual([{ level: "error", message }]);
@@ -343,7 +352,7 @@ describe("before_agent_start", () => {
     const { at, host } = startHost({ ...zenIsSaved, [MANIFEST]: "{ not json" });
 
     const message: unknown = expect.stringMatching(
-      /^Error injecting soul prompt: SoulLoadError: Failed to parse .*\/zen\/soul\.json: .*JSON/u
+      /^Error injecting soul prompt: SoulLoadError: The default soul did not load\. Choose a soul with \/soul <name>\. Failed to parse .*\/zen\/soul\.json: .*JSON/u
     );
 
     await expect(host.prompt(["A"])).resolves.toBeUndefined();
@@ -493,6 +502,22 @@ describe("turn_end", () => {
       });
     }
   );
+
+  it("sends the heartbeat after a tool in the background that is done", async () => {
+    const { host } = startHost(zenBeatsEveryTurn);
+    await host.prompt();
+    await host.emit("turn_end", toolTurn);
+    const details = { async: { state: "completed" } };
+
+    await host.emit(
+      "turn_end",
+      turnWith([{ toolName: "bash", isError: false, details }], "toolUse")
+    );
+
+    expect(host.sent).toStrictEqual([
+      { message: heartbeat, options: { deliverAs: "aside" } },
+    ]);
+  });
 
   it.each([
     { tool: "failed yield", result: { toolName: "yield", isError: true } },
