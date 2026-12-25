@@ -6,11 +6,13 @@
 
 ## New fields are lenient
 
-Version 1.2.1 ignored the newer fields of SoulSpec. A soul with an odd value in one of them loaded before, and it must go on loading. So these fields use `lenient` or `lenientList`: they drop the value that does not fit and write a warning to the log. In most older fields, an odd value still makes the manifest invalid. [ADR 0005](../adr/0005-how-the-plugin-reads-soulspec.md) has the rules.
+Version 1.2.1 ignored the newer fields of SoulSpec. A soul with an odd value in one of them loaded before, and it must go on loading. So these fields use `lenient` or `lenientList`: they drop the value that does not fit and write a warning to the log. In a list, only the items that do not fit are dropped. In most older fields, an odd value still makes the manifest invalid. [ADR 0005](../adr/0005-how-the-plugin-reads-soulspec.md) has the rules.
 
 ## An empty path counts as not given
 
 `SoulPathSchema` treats an empty text such as `"style": ""` as a missing field, as version 1.2.1 did. So the standard file name applies.
+
+An empty list in `interactionMode` counts as not given too, so the default `text` applies.
 
 ## Paths are checked with the rules of Windows too
 

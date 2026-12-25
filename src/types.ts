@@ -1,10 +1,11 @@
-import { win32 } from "node:path";
+import path from "node:path";
 
 import {
   Array as Arr,
   Effect,
   Option,
   Order,
+  Predicate,
   Schema as S,
   SchemaGetter,
   SchemaIssue,
@@ -12,29 +13,28 @@ import {
 
 const describeIssue = SchemaIssue.makeFormatterDefault();
 
-/** Logs why the value of `field` does not fit, and gives none in its place. */
 const ignoreMisfit = (field: string) => (issue: SchemaIssue.Issue) =>
   Effect.as(
     Effect.logWarning(`[manifest] Ignored ${field}: ${describeIssue(issue)}`),
     Option.none()
   );
 
-/** Decodes like `schema`, but leaves out a value that does not fit. */
 const lenient = <A extends S.Constraint>(field: string, schema: A) =>
   S.catchDecoding<A>(ignoreMisfit(field))(schema);
 
-/** A list that leaves out each item that does not fit. */
 const lenientList = <A extends S.Codec<unknown>>(field: string, item: A) =>
   lenient(
     field,
     S.Array(S.Unknown).pipe(
       S.decodeTo(S.Array(S.toType(item)), {
         decode: SchemaGetter.transformEffect((values) =>
-          Effect.forEach(values, (value, index) =>
-            S.decodeUnknownEffect(item)(value).pipe(
-              Effect.asSome,
-              Effect.catch(({ issue }) =>
-                ignoreMisfit(`${field}[${index}]`)(issue)
+          Effect.all(
+            Array.from(values, (value, index) =>
+              S.decodeUnknownEffect(item)(value).pipe(
+                Effect.asSome,
+                Effect.catch(({ issue }) =>
+                  ignoreMisfit(`${field}[${index}]`)(issue)
+                )
               )
             )
           ).pipe(Effect.map(Arr.getSomes))
@@ -46,7 +46,6 @@ const lenientList = <A extends S.Codec<unknown>>(field: string, item: A) =>
 
 const OpenObjectSchema = S.Record(S.String, S.Unknown);
 
-/** A text that counts as not given when it is empty. */
 const nonEmptyText = (expected: string, isValid: (text: string) => boolean) =>
   S.String.check(S.makeFilter(isValid, { expected })).pipe(
     S.decode({
@@ -57,25 +56,33 @@ const nonEmptyText = (expected: string, isValid: (text: string) => boolean) =>
     })
   );
 
-const staysInSoulFolder = (path: string) =>
-  !win32.isAbsolute(path) &&
-  !path.includes("\\") &&
-  !path.includes("\0") &&
-  !path.split("/").includes("..");
+const staysInSoulFolder = (file: string) =>
+  !path.win32.isAbsolute(file) &&
+  !file.includes("\\") &&
+  !file.includes("\0") &&
+  !file.split("/").includes("..");
 
 const SoulPathSchema = nonEmptyText(
   "a path inside the soul folder",
   staysInSoulFolder
 );
 
+const URL_START = /^[a-zA-Z][a-zA-Z\d+.-]*:(?:\/\/)?/u;
+
+const URL_SCHEMES = new Set(["data", "file", "http", "https", "javascript"]);
+
 const AvatarSchema = nonEmptyText(
   "a path inside the soul folder or an https:// URL",
-  (avatar) =>
-    /^[a-z][a-z\d+.-]*:\/\/|^(https?|file|data|javascript):/i.test(avatar)
-      ? /^https:\/\//i.test(avatar) && URL.canParse(avatar)
-      : staysInSoulFolder(avatar)
+  (avatar) => {
+    const start = URL_START.exec(avatar)?.[0].toLowerCase() ?? "";
+
+    return start.endsWith("//") || URL_SCHEMES.has(start.replace(":", ""))
+      ? start === "https://" && URL.canParse(avatar)
+      : staysInSoulFolder(avatar);
+  }
 );
 
+/** Where a soul acts. A soul that is not `virtual` can have a body. */
 export const EnvironmentSchema = S.Literals([
   "virtual",
   "embodied",
@@ -85,8 +92,11 @@ export const EnvironmentSchema = S.Literals([
   "mixed",
   "any",
 ]);
+
+/** A word that `EnvironmentSchema` accepts. */
 export type Environment = S.Schema.Type<typeof EnvironmentSchema>;
 
+/** One way in which a soul communicates with people. */
 export const InteractionModeSchema = S.Literals([
   "text",
   "voice",
@@ -95,9 +105,10 @@ export const InteractionModeSchema = S.Literals([
   "haptic",
   "multimodal",
 ]);
+
+/** A word that `InteractionModeSchema` accepts. */
 export type InteractionMode = S.Schema.Type<typeof InteractionModeSchema>;
 
-/** One mode or a list in the manifest. An empty list counts as not given. */
 const InteractionModesSchema = S.Unknown.pipe(
   S.decodeTo(lenientList("interactionMode", InteractionModeSchema), {
     decode: SchemaGetter.transform(Arr.ensure),
@@ -111,11 +122,14 @@ const InteractionModesSchema = S.Unknown.pipe(
   })
 );
 
+/** How far a soul with a body may touch people. */
 export const ContactPolicySchema = S.Literals([
   "no-contact",
   "gentle-contact",
   "full-contact",
 ]);
+
+/** A word that `ContactPolicySchema` accepts. */
 export type ContactPolicy = S.Schema.Type<typeof ContactPolicySchema>;
 
 const AuthorObjectSchema = S.Struct({
@@ -124,16 +138,20 @@ const AuthorObjectSchema = S.Struct({
   email: S.optionalKey(S.String),
 });
 
+/** The author of a soul. A bare text in the manifest becomes the name. */
 export const AuthorSchema = S.Union([S.String, AuthorObjectSchema]).pipe(
   S.decodeTo(S.toType(AuthorObjectSchema), {
     decode: SchemaGetter.transform((author) =>
-      typeof author === "string" ? { name: author } : author
+      Predicate.isString(author) ? { name: author } : author
     ),
     encode: SchemaGetter.passthroughSubtype(),
   })
 );
+
+/** The decoded author, always with a name. */
 export type Author = S.Schema.Type<typeof AuthorSchema>;
 
+/** The models and tools for which the author wrote the soul. */
 export const CompatibilitySchema = S.Struct({
   openclaw: S.optionalKey(S.String),
   models: S.Array(S.String).pipe(S.withDecodingDefaultType(Effect.succeed([]))),
@@ -142,8 +160,11 @@ export const CompatibilitySchema = S.Struct({
   ),
   minTokenContext: S.optionalKey(S.Number),
 });
+
+/** The decoded compatibility entry, with an empty list for each missing one. */
 export type Compatibility = S.Schema.Type<typeof CompatibilitySchema>;
 
+/** The files that a manifest names. Each path must stay in the soul folder, and the avatar can be an `https://` URL. */
 export const SoulFilesSchema = S.Struct({
   soul: SoulPathSchema.pipe(
     S.withDecodingDefaultType(Effect.succeed("SOUL.md"))
@@ -159,19 +180,28 @@ export const SoulFilesSchema = S.Struct({
   avatar: S.optionalKey(AvatarSchema),
   avatarAlt: S.optionalKey(lenient("files.avatarAlt", S.String)),
 });
+
+/** The decoded file entries. Only `soul` always has a path. */
 export type SoulFiles = S.Schema.Type<typeof SoulFilesSchema>;
 
+/** The paths of the good and the bad example answers. */
 export const SoulExamplesSchema = S.Struct({
   good: S.optionalKey(SoulPathSchema),
   bad: S.optionalKey(SoulPathSchema),
 });
+
+/** The decoded example paths. */
 export type SoulExamples = S.Schema.Type<typeof SoulExamplesSchema>;
 
+/** The short text that lists show in place of the description. */
 export const DisclosureSchema = S.Struct({
   summary: S.optionalKey(S.String),
 });
+
+/** The decoded disclosure entry. */
 export type Disclosure = S.Schema.Type<typeof DisclosureSchema>;
 
+/** The limits of a body that can move or touch people. */
 export const PhysicalSafetySchema = S.Struct({
   contactPolicy: S.optionalKey(ContactPolicySchema),
   emergencyProtocol: S.optionalKey(S.String),
@@ -187,8 +217,11 @@ export const PhysicalSafetySchema = S.Struct({
     lenient("safety.physical.softExterior", S.Boolean)
   ),
 });
+
+/** The decoded physical limits. A missing one is unknown and not `false`. */
 export type PhysicalSafety = S.Schema.Type<typeof PhysicalSafetySchema>;
 
+/** The hardware that a body has or lacks. */
 export const HardwareConstraintsSchema = S.Struct({
   hasDisplay: S.optionalKey(S.Boolean),
   hasSpeaker: S.optionalKey(S.Boolean),
@@ -203,14 +236,17 @@ export const HardwareConstraintsSchema = S.Struct({
   compute: S.optionalKey(lenient("hardwareConstraints.compute", S.String)),
   battery: S.optionalKey(lenient("hardwareConstraints.battery", S.Boolean)),
 });
+
+/** The decoded hardware. A missing part is unknown and not absent. */
 export type HardwareConstraints = S.Schema.Type<
   typeof HardwareConstraintsSchema
 >;
 
+/** One safety law. It is `hard` and holds for `all` unless the manifest says otherwise. */
 export const SafetyLawSchema = S.Struct({
   priority: S.Int,
   rule: S.String.check(
-    S.makeFilter((rule) => /\S/.test(rule), {
+    S.makeFilter((rule) => /\S/u.test(rule), {
       expected: "a text that is not blank",
     })
   ),
@@ -223,8 +259,11 @@ export const SafetyLawSchema = S.Struct({
     S.Literals(["all", "self", "operator"])
   ).pipe(S.withDecodingDefaultType(Effect.succeed("all"))),
 });
+
+/** A decoded law, always with an enforcement and a scope. */
 export type SafetyLaw = S.Schema.Type<typeof SafetyLawSchema>;
 
+/** The physical limits and the laws, with the lowest priority number first. */
 export const SafetySchema = S.Struct({
   physical: S.optionalKey(PhysicalSafetySchema),
   laws: lenientList("safety.laws", SafetyLawSchema).pipe(
@@ -237,6 +276,8 @@ export const SafetySchema = S.Struct({
     S.withDecodingDefaultType(Effect.succeed([]))
   ),
 });
+
+/** The decoded safety entry with sorted laws. */
 export type Safety = S.Schema.Type<typeof SafetySchema>;
 
 const SkillEntryEncodedSchema = S.Union([
@@ -253,30 +294,38 @@ const SkillEntryDecodedSchema = S.Struct({
   version: S.optional(S.String),
   required: S.Boolean,
 });
+
+/** A skill that the author recommends. It is optional unless `required` is true. */
 export type RecommendedSkill = S.Schema.Type<typeof SkillEntryDecodedSchema>;
 
+/** The recommended skills. A bare text in the manifest becomes the name of an optional skill. */
 export const RecommendedSkillsSchema = S.Array(SkillEntryEncodedSchema).pipe(
   S.decodeTo(S.Array(SkillEntryDecodedSchema), {
     decode: SchemaGetter.transform((entries) =>
-      entries.map((e) =>
-        typeof e === "string"
-          ? { name: e, required: false }
-          : { name: e.name, version: e.version, required: e.required ?? false }
+      entries.map((entry) =>
+        Predicate.isString(entry)
+          ? { name: entry, required: false }
+          : {
+              name: entry.name,
+              version: entry.version,
+              required: entry.required ?? false,
+            }
       )
     ),
     encode: SchemaGetter.passthroughSubtype(),
   })
 );
 
-/** The sensors or the actuators of a soul, by name. */
 const deviceMap = (field: string) => {
   const device = S.Union([S.Boolean, OpenObjectSchema, S.Array(S.String)]);
+
   return lenient(
     field,
     S.Record(S.String, lenient(`an entry of ${field}`, device))
   ).pipe(S.withDecodingDefaultType(Effect.succeed({})));
 };
 
+/** The content of `soul.json`, with a default for each field that the plugin needs. */
 export const SoulManifestDataSchema = S.Struct({
   specVersion: S.String.pipe(S.withDecodingDefaultType(Effect.succeed("0.5"))),
   type: lenient("type", S.Literals(["persona", "pack"])).pipe(
@@ -326,8 +375,11 @@ export const SoulManifestDataSchema = S.Struct({
   rules: S.optionalKey(lenient("rules", OpenObjectSchema)),
   registry: S.optionalKey(lenient("registry", OpenObjectSchema)),
 });
+
+/** The decoded `soul.json`, before the texts of its files are read. */
 export type SoulManifestData = S.Schema.Type<typeof SoulManifestDataSchema>;
 
+/** The texts that the loader reads from the files of a soul. A missing one was not read. */
 export interface WritableSoulManifestProps {
   soulContent?: string;
   identityContent?: string;
@@ -340,17 +392,22 @@ export interface WritableSoulManifestProps {
   examplesBadContent?: string;
 }
 
+/** The manifest together with the texts of its files. */
 export interface SoulManifest
   extends WritableSoulManifestProps, SoulManifestData {
   readonly files: SoulFiles & { readonly avatarAlt: string };
 }
 
+/** How often heartbeats come: a named schedule, or a number N for every N turns. */
 export const HeartbeatModeSchema = S.Union([
   S.Literals(["off", "lite", "full"]),
   S.Int.check(S.isGreaterThan(0)),
 ]);
+
+/** A mode that `HeartbeatModeSchema` accepts. */
 export type HeartbeatMode = S.Schema.Type<typeof HeartbeatModeSchema>;
 
+/** The saved default soul. An older file without a heartbeat mode counts as `lite`. */
 export const ActiveSoulSchema = S.Struct({
   soul: S.String,
   level: S.Number,
@@ -359,8 +416,11 @@ export const ActiveSoulSchema = S.Struct({
     S.withDecodingDefaultType(Effect.succeed("lite"))
   ),
 });
+
+/** The decoded default soul. */
 export type ActiveSoul = S.Schema.Type<typeof ActiveSoulSchema>;
 
+/** What the user asks for with the arguments of `/soul`. */
 export const ParsedSoulCommandSchema = S.Union([
   S.Struct({ action: S.Literal("help") }),
   S.Struct({ action: S.Literal("deactivate") }),
@@ -376,4 +436,6 @@ export const ParsedSoulCommandSchema = S.Union([
     warning: S.optionalKey(S.String),
   }),
 ]);
+
+/** One request of the user, told apart by `action`. */
 export type ParsedSoulCommand = S.Schema.Type<typeof ParsedSoulCommandSchema>;

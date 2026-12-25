@@ -17,19 +17,42 @@ export const loggerLayer = (logger: HostLogger) =>
       Logger.make((options) => {
         const { message, annotations, cause } =
           Logger.formatStructured.log(options);
+
         const text = String(message);
-        const context = cause ? { ...annotations, cause } : annotations;
+
+        const context =
+          cause === undefined || cause === ""
+            ? annotations
+            : { ...annotations, cause };
 
         switch (options.logLevel) {
           case "Fatal":
-          case "Error":
-            return logger.error(text, context);
-          case "Warn":
-            return logger.warn(text, context);
-          case "Info":
-            return logger.info(text, context);
-          default:
-            return logger.debug(text, context);
+          case "Error": {
+            logger.error(text, context);
+            break;
+          }
+
+          case "Warn": {
+            logger.warn(text, context);
+            break;
+          }
+
+          case "Info": {
+            logger.info(text, context);
+            break;
+          }
+
+          case "All":
+          case "Debug":
+          case "None":
+          case "Trace": {
+            logger.debug(text, context);
+            break;
+          }
+
+          default: {
+            options.logLevel satisfies never;
+          }
         }
       }),
     ]),
