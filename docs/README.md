@@ -55,7 +55,10 @@ Reasons that would make a long code comment go here.
 | [Errors](code-rationale/code-rationale-errors.md) | `src/errors.ts` | Why the loader shows only one kind of error to its callers |
 | [Events](code-rationale/code-rationale-events.md) | `src/events.ts` and `src/session-soul.ts` | How the turns are counted, when a message may go out, and how the extension knows what the model has read |
 | [Event tests](code-rationale/code-rationale-events.test.md) | `src/events.test.ts` | How the tests run the whole extension, and where each expected turn number comes from |
+| [Loader](code-rationale/code-rationale-loader.md) | `src/loader.ts` and `src/services/soul-fs.ts` | In which order souls are found, and which files are not read |
 | [Types](code-rationale/code-rationale-types.md) | `src/types.ts` | Why some fields of a manifest are strict and others are not |
+| [Unit tests](code-rationale/code-rationale-unit-tests.md) | The tests of the modules in `src/` | Why the tests replace `HOME`, and how they hold a read of a file |
+| [Host harness](code-rationale/code-rationale-host-harness.md) | `test/host.test.ts` and `test/host/` | How the tests in real OMP sessions run, and why they wait |
 
 ## Reviews
 

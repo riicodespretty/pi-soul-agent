@@ -25,7 +25,10 @@ Run TypeScript and JavaScript files with `vpx <file>`, for example `vpx ./script
 
 ## Tool Versions
 
-Run `vp toolchain` to show versions and relationships in the active Vite+ release. Add a tool name to select part of the graph. For example, run `vp toolchain vite`. Use `--global` to ignore the local `vite-plus` package. Use `vp why <package>` to show the package-manager dependency graph.
+Run `vp toolchain` to show versions and relationships in the active Vite+
+release. Add a tool name to select part of the graph. For example, run
+`vp toolchain vite`. Use `--global` to ignore the local `vite-plus` package. Use
+`vp why <package>` to show the package-manager dependency graph.
 
 ## Review Checklist
 
@@ -60,33 +63,37 @@ vp install                                        # after each pull
 vp check                                          # format, lint and types; --fix repairs the first two
 bunx tsc --noEmit                                 # types, checked by TypeScript itself
 bun run test                                      # all tests
-bun run test src/events.test.ts                 # one file
-bun run test --exclude test/host.test.ts         # without the real OMP sessions, which take the most time
+bun run test src/events.test.ts                   # one file
+bun run test --exclude test/host.test.ts          # without the real OMP sessions, which take the most time
 omp --no-extensions --extension .pi/extensions/soul.ts   # OMP with this checkout and no installed plugin
 ```
 
 - `bun test` is another command. It starts Bun's own test runner, which cannot run these tests.
 - There is no build and no dev server. OMP runs the TypeScript files.
+- The config of Ultracite is a part of `vite.config.ts`. There is no `oxlint.config.ts` and no `oxfmt.config.ts`.
+- `typescript` stays at version 6, because the lint plugins `github` and `sonarjs` do not load with version 7. `vp check` checks the types with version 7 all the same. `bunx ultracite doctor` does not notice a plugin that does not load, so run `vp check` after each upgrade.
+- An automatic lint fix can change types and results. Run `bunx tsc --noEmit` and the tests after `vp check --fix`.
+- The formatter leaves out `docs/reviews/`, `docs/history-*/`, `test/fixtures/` and this file. `vp install` writes the Vite+ block of this file with its own line breaks.
 - OMP does not load `.pi/extensions` of a project by itself.
 
 ## Architecture — module map
 
-| File | Role |
-| --- | --- |
-| `.pi/extensions/soul.ts` | Entry. OMP calls it once per open session. Makes the runtime and the session state, registers commands and handlers |
-| `src/runtime.ts` | `makeRuntime(logger)`: a `ManagedRuntime` with the two services over Node's file system and path module; type `AppRuntime` |
-| `src/session-soul.ts` | `makeSoulSession()`: ALL state of one session — its soul, the pinned prompt block, the heartbeat count — and which message the model gets |
-| `src/events.ts` | Handlers for `session_start`, `session_switch`, `session_clear`, `session_compact`, `before_agent_start`, `turn_end`. They hold no state |
-| `src/commands.ts` | Commands `soul`, `soul-list`, `soul-info`, `soul-heartbeat` (registered without `/` prefix), tab completion, `notifyFailure` |
-| `src/loader.ts` | `SoulSpecLoader` service: `list()` finds all souls and cannot fail, `load(name, level)` reads one. No cache |
-| `src/persistence.ts` | `ActiveSoulPersistence` service: saves, loads and clears the default soul in `~/.pi/agent/.active-soul.json` |
-| `src/system-prompt.ts` | pure `buildSystemPrompt(manifest, level = 2)` and `lawLines(manifest)` |
-| `src/heartbeat-notice.ts` | `heartbeatMessage(text)` and the type `HiddenMessage` |
-| `src/types.ts` | Effect `Schema` — SOURCE OF TRUTH for every soul.json shape |
-| `src/errors.ts` | `ManifestParseError`, `FileSystemError`, `SoulLoadError`; the loader gives out only the last one |
-| `src/services/soul-fs.ts` | `expandHome`, `parseManifest`, `readJsonFile`, `readSoulFile` (refuses a link that leads out of the soul folder). Only regular files |
-| `src/logger.ts` | `loggerLayer(logger)`: Effect logs go to OMP's log file, never to the terminal |
-| `src/helpers/notify-ui.ts` | `notifyUI`: the only way to show a notice. `printableText`: for soul text that OMP shows in another way. `describeCause` |
+| File                       | Role                                                                                                                                      |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `.pi/extensions/soul.ts`   | Entry. OMP calls it once per open session. Makes the runtime and the session state, registers commands and handlers                       |
+| `src/runtime.ts`           | `makeRuntime(logger)`: a `ManagedRuntime` with the two services over Node's file system and path module; type `AppRuntime`                |
+| `src/session-soul.ts`      | `makeSoulSession()`: ALL state of one session — its soul, the pinned prompt block, the heartbeat count — and which message the model gets |
+| `src/events.ts`            | Handlers for `session_start`, `session_switch`, `session_clear`, `session_compact`, `before_agent_start`, `turn_end`. They hold no state  |
+| `src/commands.ts`          | Commands `soul`, `soul-list`, `soul-info`, `soul-heartbeat` (registered without `/` prefix), tab completion, `notifyFailure`              |
+| `src/loader.ts`            | `SoulSpecLoader` service: `list()` finds all souls and cannot fail, `load(name, level)` reads one. No cache                               |
+| `src/persistence.ts`       | `ActiveSoulPersistence` service: saves, loads and clears the default soul in `~/.pi/agent/.active-soul.json`                              |
+| `src/system-prompt.ts`     | pure `buildSystemPrompt(manifest, level = 2)` and `lawLines(manifest)`                                                                    |
+| `src/heartbeat-notice.ts`  | `heartbeatMessage(text)` and the type `HiddenMessage`                                                                                     |
+| `src/types.ts`             | Effect `Schema` — SOURCE OF TRUTH for every soul.json shape                                                                               |
+| `src/errors.ts`            | `ManifestParseError`, `FileSystemError`, `SoulLoadError`; the loader gives out only the last one                                          |
+| `src/services/soul-fs.ts`  | `expandHome`, `parseManifest`, `readJsonFile`, `readSoulFile` (refuses a link that leads out of the soul folder). Only regular files      |
+| `src/logger.ts`            | `loggerLayer(logger)`: Effect logs go to OMP's log file, never to the terminal                                                            |
+| `src/helpers/notify-ui.ts` | `notifyUI`: the only way to show a notice. `printableText`: for soul text that OMP shows in another way. `describeCause`                  |
 
 `docs/architecture/architecture-overview.md` says how they work together.
 
@@ -111,15 +118,17 @@ The Vite+ block above asks for test imports from `vite-plus/test`. This reposito
 
 The tests use the real services on real files. Nothing mocks the file system.
 
+- A unit test is beside its module, such as `src/loader.test.ts`. Its helpers are in a `*.test-utils.ts` file. `test/` is only for the tests in real OMP sessions and for `test/fixtures/`. The package contains none of them.
 - `stubFolders(files)` in `src/folders.test-utils.ts` maps the home folder and the working folder to new temporary folders that hold only `files`.
 - `createFakeHost()` in `src/fake-host.test-utils.ts` is one fake OMP session. It sends events and commands to the extension, and records what the user sees and what the model gets.
+- `inOrder(items, step)` in `src/in-order.test-utils.ts` runs steps one after the other. Use it in place of `await` in a loop, which is a lint error.
 - `src/compatibility.test.ts` runs a complete soul from `test/fixtures/` through all levels and commands.
 
 ### Tests in real OMP sessions
 
 `test/host.test.ts` runs the scenarios of `test/host/harness.ts` in real OMP sessions with OMP's mock model. Use a scenario for what the fake host cannot show: when a message reaches the model, what a compaction leaves over, and how many calls a run needs.
 
-To add one, write it into `scenarios` in `test/host/harness.ts`. TypeScript then asks for its process number in `PROCESS_OF` in `test/host.test.ts`. The processes run at the same time, so choose the one with the least to do.
+To add one, write it into `soul-scenarios`, `beat-scenarios` or `compaction-scenarios.test-utils.ts` in `test/host/`. `steps.test-utils.ts` has shared steps, and `session.test-utils.ts` opens the sessions. TypeScript then asks for its process number in `PROCESS_OF` in `test/host.test.ts`. The processes run at the same time, so choose the one with the least to do.
 
 To run the harness by hand:
 

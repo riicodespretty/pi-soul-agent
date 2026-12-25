@@ -30,14 +30,13 @@ const REAL_SIGNAL =
 
 const REAL_TIME = "A real OMP session runs in real time.";
 
-const PENDING = ["src/**", ".pi/**", "test/**"];
-
 export default defineConfig({
   fmt: {
     ...ultraciteFmt,
     ignorePatterns: [
       ...(ultraciteFmt.ignorePatterns ?? []),
       ".agents/**",
+      "AGENTS.md",
       "docs/history-*/**",
       "docs/reviews/**",
       "src/.effect/**",
@@ -54,7 +53,6 @@ export default defineConfig({
       ".agents/**",
       "src/.effect/**",
       "src/.source/**",
-      ...PENDING,
     ],
     jsPlugins: [...(jsPlugins.jsPlugins ?? []), ...(landmines.jsPlugins ?? [])],
     options: { denyWarnings: true, typeAware: true, typeCheck: true },

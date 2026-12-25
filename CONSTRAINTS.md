@@ -4,17 +4,21 @@ This is the quality bar of the repository. Only the maintainer may lower it.
 
 ## Numbers
 
-| What                   | Bar | Check               | Owner               |
-| ---------------------- | --- | ------------------- | ------------------- |
-| Format and lint errors | 0   | `vp check`          | The pre-commit hook |
-| Type errors            | 0   | `bunx tsc --noEmit` | The gate            |
-| Failing tests          | 0   | `bun run test`      | The gate            |
-| Skipped tests          | 0   | `vp check`          | The pre-commit hook |
-| Suppressions           | 0   | The floor guard     | The gate            |
+| What | Bar | Check | Owner |
+| --- | --- | --- | --- |
+| Format and lint errors | 0 | `vp check` | The pre-commit hook |
+| Type errors | 0 | `bunx tsc --noEmit` | The gate |
+| Failing tests | 0 | `bun run test` | The gate |
+| Skipped tests | 0 | `vp check` | The pre-commit hook |
+| Suppressions | 0 | The floor guard | The gate |
+| Complexity of a function | 15 | `vp check` | The pre-commit hook |
+| Cognitive complexity of a function | 15 | `vp check` | The pre-commit hook |
+| Code lines in a file | 500 | `vp check` | The pre-commit hook |
 
-All of them were 0 on 2026-12-24.
+The first five were 0 on 2026-12-24. The last three are upper limits, and no file was over them on 2026-12-25.
 
-- **Lint errors** include the warnings of Oxlint's default rules. `lint.categories` in `vite.config.ts` turns them into errors.
+- **Lint errors** include warnings: `denyWarnings` in `vite.config.ts` makes `vp check` fail on them. The rules are the Ultracite presets `core`, `vitest`, `anti-slop` and `landmines`, and the plugins `github`, `jsdoc`, `sonarjs` and `tsdoc`.
+- **Code lines** leave out blank lines and comments.
 - **Skipped tests** are lint errors too: `vite.config.ts` forbids `.skip`, `.skipIf`, `.runIf`, `.todo` and `.only` in `*.test.ts`, `*.test-utils.ts` and `test/`.
 - **Suppressions** are comments that turn a check off, such as `@ts-ignore` or `oxlint-disable`.
 - **The pre-commit hook** repairs and checks the staged files. The gate keeps the same command and runs it on all files.
