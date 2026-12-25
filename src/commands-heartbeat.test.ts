@@ -53,7 +53,7 @@ describe("heartbeatMode persistence round-trip", () => {
       Effect.gen(function* saveAndLoad() {
         stubFolders();
         const persistence = yield* ActiveSoulPersistence;
-        yield* persistence.save("zen", 3, 10);
+        yield* persistence.save("zen", 3, 10, "/souls/zen");
         const loaded = yield* persistence.load();
 
         expect(

@@ -410,9 +410,17 @@ export const HeartbeatModeSchema = S.Union([
 /** A mode that `HeartbeatModeSchema` accepts. */
 export type HeartbeatMode = S.Schema.Type<typeof HeartbeatModeSchema>;
 
-/** The saved default soul. An older file without a heartbeat mode counts as `lite`. */
+const AbsolutePathSchema = S.String.check(
+  S.makeFilter((folder) => path.isAbsolute(folder))
+);
+
+/**
+ * The saved default soul. `origin` is the folder where it was found. An older file can lack it, and
+ * an older file without a heartbeat mode counts as `lite`.
+ */
 export const ActiveSoulSchema = S.Struct({
   soul: S.String,
+  origin: S.optionalKey(AbsolutePathSchema),
   level: S.Number,
   updatedAt: S.Number,
   heartbeatMode: HeartbeatModeSchema.pipe(

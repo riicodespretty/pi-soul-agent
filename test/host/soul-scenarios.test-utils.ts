@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 
 import { inOrder } from "../../src/in-order.test-utils";
 import {
@@ -7,6 +8,7 @@ import {
   gatedTool,
   marks,
   saveSoul,
+  writeSoul,
 } from "./session.test-utils";
 import type { Scenario } from "./session.test-utils";
 import {
@@ -166,6 +168,24 @@ export const soulScenarios = {
       await host.session.newSession();
       const next = await host.prompt("three");
       assert.deepEqual({ next }, { next: ["A"] });
+    },
+
+  "a new session takes no project soul in place of a saved soul that is gone":
+    async (open) => {
+      const origin = writeSoul("home", "soul-c", "C");
+      const host = await open();
+      await host.session.prompt("/soul soul-c --level 3");
+      const chosen = await host.prompt("one");
+      fs.rmSync(origin, { recursive: true });
+      writeSoul("project", "soul-c", "D");
+      await host.session.newSession();
+      const next = await host.prompt("two");
+      await host.session.prompt("/soul soul-c --level 3");
+      const again = await host.prompt("three");
+      assert.deepEqual(
+        { chosen, next, again },
+        { chosen: ["C"], next: ["-"], again: ["->D"] }
+      );
     },
 
   "a fork keeps the head and the soul message": async (open) => {

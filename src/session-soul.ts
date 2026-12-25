@@ -293,28 +293,32 @@ const messageAfterCompaction = (
   return hadRead ? changeMessage(conversation, soul, history) : undefined;
 };
 
-const loadSoul = (name: string, level: number, heartbeatMode: HeartbeatMode) =>
-  SoulSpecLoader.use((loader) => loader.load(name, level)).pipe(
-    Effect.map(
-      (soul) =>
-        ({
-          ...soul,
-          level,
-          heartbeatMode,
-          prompt: buildSystemPrompt(soul.manifest, level),
-        }) satisfies SessionSoul
-    )
-  );
+const toSessionSoul = (
+  soul: LoadedSoul,
+  level: number,
+  heartbeatMode: HeartbeatMode
+) =>
+  ({
+    ...soul,
+    level,
+    heartbeatMode,
+    prompt: buildSystemPrompt(soul.manifest, level),
+  }) satisfies SessionSoul;
 
 const loadSavedSoul: SoulEffect<SessionSoul | undefined> = Effect.gen(
   function* readSavedSoul() {
     const persistence = yield* ActiveSoulPersistence;
+    const loader = yield* SoulSpecLoader;
     const saved = yield* persistence.load();
 
     return Option.isNone(saved)
       ? undefined
-      : yield* loadSoul(
-          saved.value.soul,
+      : toSessionSoul(
+          yield* loader.loadSaved(
+            saved.value.soul,
+            saved.value.level,
+            saved.value.origin
+          ),
           saved.value.level,
           saved.value.heartbeatMode
         );
@@ -361,7 +365,7 @@ export const makeSoulSession = () => {
 
   const saveAndChange = (soul: SessionSoul) =>
     ActiveSoulPersistence.use((persistence) =>
-      persistence.save(soul.key, soul.level, soul.heartbeatMode)
+      persistence.save(soul.key, soul.level, soul.heartbeatMode, soul.path)
     ).pipe(
       Effect.map(() => {
         change(soul);
@@ -386,7 +390,10 @@ export const makeSoulSession = () => {
   const session: SoulSession = {
     current,
     activate: (name, level) =>
-      Effect.flatMap(loadSoul(name, level, "lite"), saveAndChange),
+      SoulSpecLoader.use((loader) => loader.load(name, level)).pipe(
+        Effect.map((soul) => toSessionSoul(soul, level, "lite")),
+        Effect.flatMap(saveAndChange)
+      ),
     deactivate: Effect.gen(function* clearAndChange() {
       const persistence = yield* ActiveSoulPersistence;
       yield* persistence.clear();

@@ -1,5 +1,6 @@
 import { Context, Effect, Layer, Option, Schema as S } from "effect";
 import { FileSystem } from "effect/FileSystem";
+import { Path } from "effect/Path";
 
 import { SoulLoadError } from "./errors";
 import {
@@ -11,15 +12,19 @@ import {
 import { hasText } from "./types";
 import type { SoulManifest, WritableSoulManifestProps } from "./types";
 
-const SOUL_SEARCH_PATHS = [
+const HOME_SEARCH_PATHS = [
   "~/.omp/agent/souls",
   "~/.pi/agent/souls",
   "~/.clawsouls/souls",
   "~/.openclaw/souls/clawsouls",
   "~/.openclaw/souls",
-  ".omp/souls",
-  ".pi/souls",
-  "./souls",
+] as const;
+
+const PROJECT_SEARCH_PATHS = [".omp/souls", ".pi/souls", "./souls"] as const;
+
+const SOUL_SEARCH_PATHS = [
+  ...HOME_SEARCH_PATHS,
+  ...PROJECT_SEARCH_PATHS,
 ] as const;
 
 const SKIPPED_NAME = /^\.|^_backup$|\p{Cc}/u;
@@ -35,6 +40,7 @@ const logAndLeaveOut = Effect.catch(
 export interface LoadedSoul {
   /** The folder name of the soul in its search folder: `<name>` or `<owner>/<name>`. */
   readonly key: string;
+  /** The absolute path where the soul was found. Links in it are not followed. */
   readonly path: string;
   readonly manifest: SoulManifest;
 }
@@ -90,13 +96,22 @@ const keysIn = (fs: FileSystem, root: string, name: string) =>
     return keys.flat();
   });
 
-const scanFolders = (fs: FileSystem) =>
+const searchRoots = (searchPaths: readonly string[]) =>
+  Effect.gen(function* resolveRoots() {
+    const { resolve } = yield* Path;
+
+    return yield* Effect.all(
+      Array.from(searchPaths, (searchPath) =>
+        Effect.map(expandHome(searchPath), (folder) => resolve(folder))
+      )
+    );
+  });
+
+const scanFolders = (fs: FileSystem, searchPaths: readonly string[]) =>
   Effect.gen(function* findFolders() {
     const folders = new Map<string, string>();
 
-    for (const searchPath of SOUL_SEARCH_PATHS) {
-      const root = yield* expandHome(searchPath);
-
+    for (const root of yield* searchRoots(searchPaths)) {
       for (const name of yield* namesIn(fs, root)) {
         for (const key of yield* keysIn(fs, root, name)) {
           if (!folders.has(key)) {
@@ -183,6 +198,30 @@ const readSoul = (fs: FileSystem, key: string, path: string, level: number) =>
     )
   );
 
+const isSafeKey = (key: string) =>
+  key.split(/[\\/]/u).every((part) => part !== "" && part !== "..");
+
+const readFromOrigin = (
+  fs: FileSystem,
+  key: string,
+  origin: string,
+  level: number
+) =>
+  Effect.gen(function* checkAndRead() {
+    const roots = yield* searchRoots(SOUL_SEARCH_PATHS);
+
+    const isInSearchFolder =
+      isSafeKey(key) && roots.some((root) => `${root}/${key}` === origin);
+
+    if (!isInSearchFolder) {
+      return yield* new SoulLoadError({
+        message: `${origin} is not in a search folder of this session`,
+      });
+    }
+
+    return yield* readSoul(fs, key, origin, level);
+  });
+
 /**
  * Finds and reads the souls in the search folders.
  *
@@ -191,20 +230,23 @@ const readSoul = (fs: FileSystem, key: string, path: string, level: number) =>
  * `load` finds a soul by its key, or else by the name in its manifest. Level 1 reads only
  * `soul.json`. Level 2 adds the soul text, the identity and the rules. Level 3 adds the agent
  * text, the style, the heartbeat, the user template and the examples.
+ *
+ * `loadSaved` reads the default soul only from `origin`, which must be the folder of `key` in a
+ * search folder of this session. Without an origin, it finds the soul as `load` does, but only in
+ * the home folders.
  */
 export class SoulSpecLoader extends Context.Service<SoulSpecLoader>()(
   "app/SoulSpecLoader",
   {
     make: Effect.gen(function* make() {
       const fs = yield* FileSystem;
-      const scan = scanFolders(fs);
 
       const list = () =>
         Effect.gen(function* readEverySoul() {
           const souls: LoadedSoul[] = [];
           const realPaths = new Set<string>();
 
-          for (const [key, path] of yield* scan) {
+          for (const [key, path] of yield* scanFolders(fs, SOUL_SEARCH_PATHS)) {
             const realPath = yield* fs
               .realPath(path)
               .pipe(Effect.orElseSucceed(() => path));
@@ -230,9 +272,13 @@ export class SoulSpecLoader extends Context.Service<SoulSpecLoader>()(
           return souls;
         });
 
-      const load = (name: string, level: number) =>
+      const loadFrom = (
+        searchPaths: readonly string[],
+        name: string,
+        level: number
+      ) =>
         Effect.gen(function* findAndReadSoul() {
-          const folders = yield* scan;
+          const folders = yield* scanFolders(fs, searchPaths);
           const ownFolder = folders.get(name);
 
           if (ownFolder !== undefined) {
@@ -252,7 +298,24 @@ export class SoulSpecLoader extends Context.Service<SoulSpecLoader>()(
           });
         });
 
-      return { list, load } as const;
+      const load = (name: string, level: number) =>
+        loadFrom(SOUL_SEARCH_PATHS, name, level);
+
+      const loadSaved = (key: string, level: number, origin?: string) =>
+        (origin === undefined
+          ? loadFrom(HOME_SEARCH_PATHS, key, level)
+          : readFromOrigin(fs, key, origin, level)
+        ).pipe(
+          Effect.mapError(
+            ({ message, cause }) =>
+              new SoulLoadError({
+                message: `The default soul did not load. Choose a soul with /soul <name>. ${message}`,
+                cause,
+              })
+          )
+        );
+
+      return { list, load, loadSaved } as const;
     }),
   }
 ) {

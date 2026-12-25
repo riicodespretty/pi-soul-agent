@@ -280,7 +280,7 @@ describe("SoulSpecLoader.load", () => {
   });
 
   it("loads a soul without the odd values of its manifest, and logs each of them", async () => {
-    const { list, load, warnings } = openLoader({
+    const { at, list, load, warnings } = openLoader({
       "souls/zen/soul.json": JSON.stringify({
         safety: {
           laws: [
@@ -301,7 +301,7 @@ describe("SoulSpecLoader.load", () => {
     });
     expect(manifest).not.toHaveProperty("registry");
 
-    const context = { file: "./souls/zen/soul.json" };
+    const context = { file: at("souls/zen/soul.json") };
 
     expect(warnings).toStrictEqual([
       [expect.stringContaining("Ignored safety.laws.scope: "), context],

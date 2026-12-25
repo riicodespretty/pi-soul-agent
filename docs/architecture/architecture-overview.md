@@ -13,8 +13,8 @@ The code began as a port of `@vtstech/pi-soul` to [Effect](https://effect.websit
 | `src/session-soul.ts` | `makeSoulSession` holds the state of one session. It decides what goes into the system prompt and which message the model gets. |
 | `src/events.ts` | Turns the events of OMP into calls of the session state, and sends the messages that come back. |
 | `src/commands.ts` | The commands `/soul`, `/soul-list`, `/soul-info` and `/soul-heartbeat`, and the tab completion. |
-| `src/loader.ts` | The service `SoulSpecLoader`. `list` finds all souls, and `load` reads one of them. |
-| `src/persistence.ts` | The service `ActiveSoulPersistence`. It saves, loads and clears the default soul in `~/.pi/agent/.active-soul.json`. |
+| `src/loader.ts` | The service `SoulSpecLoader`. `list` finds all souls, `load` reads one of them, and `loadSaved` reads the default soul only from its origin. |
+| `src/persistence.ts` | The service `ActiveSoulPersistence`. It saves, loads and clears the default soul and its origin in `~/.pi/agent/.active-soul.json`. |
 | `src/system-prompt.ts` | `buildSystemPrompt` turns a soul into the text that the model reads. It reads no file. |
 | `src/heartbeat-notice.ts` | The message of a heartbeat. |
 | `src/types.ts` | The schemas for `soul.json` and for the default soul. The TypeScript types come from them. |
@@ -67,7 +67,7 @@ The user does not see these messages.
 
 | Command | What it does |
 | --- | --- |
-| `/soul <name> [--level N]` | Loads a soul for this session and saves it as the default. The level is 2 when none is given. |
+| `/soul <name> [--level N]` | Loads a soul for this session and saves it as the default, with its origin. The level is 2 when none is given. |
 | `/soul --clear` | Leaves this session without a soul, and later sessions without a default. |
 | `/soul --heartbeat <mode>` | Sets how often heartbeats come, also in the default. |
 | `/soul-list` | Lists all souls by key. |

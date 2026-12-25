@@ -20,15 +20,17 @@ An extension for the OMP coding agent. It activates SoulSpec personas, adds them
 
 **Level** (progressive disclosure, 1–3): How much of a Soul is loaded. 1 = name and summary only; 2 = core persona (soul + identity + rules); 3 = full behavior (agents, style, heartbeat, user template, examples). _Avoid_: tier, depth, stage
 
-**Search folder**: One of the eight ordered directories that are scanned for Souls; the first match wins. The list is `SOUL_SEARCH_PATHS` in `src/loader.ts`. _Avoid_: search path
+**Search folder**: One of the eight ordered directories that are scanned for Souls; the first match wins. Five are home folders: `~/.omp/agent/souls`, `~/.pi/agent/souls`, `~/.clawsouls/souls`, `~/.openclaw/souls/clawsouls` and `~/.openclaw/souls`. Three are project folders, and belong to the working folder: `.omp/souls`, `.pi/souls` and `./souls`. The list is `SOUL_SEARCH_PATHS` in `src/loader.ts`. _Avoid_: search path
 
 **Soul key**: The folder name of a Soul inside its Search folder: `<name>`, or `<owner>/<name>` one level deeper. `/soul` accepts it, and the Default soul stores it. The name in the manifest can differ. `/soul` tries it second. _Avoid_: soul name, id
+
+**Origin**: The absolute path where a Soul was found: its Search folder and its Soul key. Links in it are not followed. The Default soul stores it and loads only from there, and only when the Search folder is one of the current session. _Avoid_: source, location
 
 **Loader** (SoulSpecLoader): The Effect service that finds Souls in the Search folders, checks their Manifests and reads their files. It has no cache.
 
 ## Sessions
 
-**Default soul**: The Soul saved in `~/.pi/agent/.active-soul.json` as `{ soul, level, updatedAt, heartbeatMode }`. A new session starts with it. `/soul` in any session replaces it. The code has older names for it: `ActiveSoul` and `ActiveSoulPersistence`. _Avoid_: global soul
+**Default soul**: The Soul saved in `~/.pi/agent/.active-soul.json` as `{ soul, origin, level, updatedAt, heartbeatMode }`. A new session starts with it, and reads it only from its Origin. An older file has no `origin`, and its Soul loads only from the home folders. `/soul` in any session replaces it. The code has older names for it: `ActiveSoul` and `ActiveSoulPersistence`. _Avoid_: global soul
 
 **Session soul** (also Active Soul): The Soul that one session uses. It starts as the Default soul and changes only through `/soul` in that session. _Avoid_: current soul, selected soul
 

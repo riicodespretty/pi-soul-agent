@@ -96,7 +96,7 @@ describe("/soul", () => {
   });
 
   it("activates a soul by its manifest name, and saves its key", async () => {
-    const { host, savedSoul } = startSession(twoSouls);
+    const { at, host, savedSoul } = startSession(twoSouls);
 
     await host.run("soul", "coder --level 3");
 
@@ -112,6 +112,7 @@ describe("/soul", () => {
     expect(savedSoul()).toStrictEqual({
       updatedAt,
       soul: "coder-v2",
+      origin: at("~/.pi/agent/souls/coder-v2"),
       level: 3,
       heartbeatMode: "lite",
     });
@@ -334,7 +335,7 @@ describe("/soul-info", () => {
     await host.run("soul-info");
 
     const message: unknown = expect.stringMatching(
-      /^Error getting soul info: SoulLoadError: Soul "ghost" not found\n/u
+      /^Error getting soul info: SoulLoadError: The default soul did not load\. Choose a soul with \/soul <name>\. Soul "ghost" not found\n/u
     );
 
     expect(host.notices).toStrictEqual([{ level: "error", message }]);

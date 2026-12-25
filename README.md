@@ -189,6 +189,8 @@ The plugin looks in these folders. If two of them have a soul with the same name
 
 A soul is a folder with a `soul.json`. Its folder name is its name for `/soul`. A soul can also lie one level deeper, in a folder of its author: its name is then `<author>/<name>`. `/soul` also accepts the `name` from the `soul.json`. Upper and lower case matter.
 
+A new session loads the default soul only from the folder where you chose it, so a soul of one project does not load in another one. `/soul <name>` searches all folders.
+
 The plugin skips folders without a `soul.json`, hidden folders, folders with control characters in their name, and `_backup`, where the ClawSouls tool keeps old copies.
 
 ### Write a soul
