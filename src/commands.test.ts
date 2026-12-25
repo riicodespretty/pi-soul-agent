@@ -5,6 +5,7 @@ import { Cause, Effect, Option } from "effect";
 
 import {
   ACTIVE_SOUL,
+  bareSoul,
   persistenceLayer,
   startSession,
   twoSouls,
@@ -251,12 +252,16 @@ describe("/soul-info", () => {
     await host.run("soul-info");
     await host.run("soul-info", "--full");
     await host.run("soul-info", "-f");
+    await host.run("soul-info", " --full ");
+    await host.run("soul-info", " -f ");
 
     const info = `Active soul: coder-v2 — Coder\n  Writes code\nPath: ${at("~/.pi/agent/souls/coder-v2")}\nLevel: 2`;
     const fullInfo = `${info}\n\n\n\n── Personality\n\nWrite code.`;
 
     expect(host.notices).toStrictEqual([
       { message: info, level: "info" },
+      { message: fullInfo, level: "info" },
+      { message: fullInfo, level: "info" },
       { message: fullInfo, level: "info" },
       { message: fullInfo, level: "info" },
     ]);
@@ -422,6 +427,35 @@ describe("texts of a manifest", () => {
     ]);
     expect(host.complete("soul", "")).toStrictEqual([
       { value: "zen", label: "[2JZen", description },
+    ]);
+  });
+});
+
+describe("a soul without a description", () => {
+  it("has no empty line in the notices that show it", async () => {
+    const { at, host } = startSession({
+      ...bareSoul,
+      [ACTIVE_SOUL]: '{ "soul": "bare", "level": 2, "updatedAt": 1 }',
+    });
+
+    await host.run("soul-list");
+    await host.run("soul");
+    await host.run("soul-info");
+
+    expect(host.notices).toStrictEqual([
+      { message: "bare — Bare", level: "info" },
+      {
+        message: [
+          "Usage: /soul <soul-name>\n\nAvailable souls:\n",
+          "  • **bare — Bare**",
+          "\nUse /soul --clear (or -c) to deactivate the active soul.",
+        ].join("\n"),
+        level: "error",
+      },
+      {
+        message: `Active soul: bare — Bare\nPath: ${at("~/.pi/agent/souls/bare")}\nLevel: 2`,
+        level: "info",
+      },
     ]);
   });
 });

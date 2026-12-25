@@ -216,6 +216,17 @@ describe("/soul-heartbeat (manual grounding of the active soul)", () => {
     ]);
   });
 
+  it("shows why the default soul cannot be loaded", async () => {
+    const { notices, sent } = await groundManually(activeZen(3, "lite"));
+
+    const message: unknown = expect.stringMatching(
+      /^Error running manual heartbeat: SoulLoadError: The default soul did not load\. /u
+    );
+
+    expect(sent).toStrictEqual([]);
+    expect(notices).toStrictEqual([{ level: "error", message }]);
+  });
+
   it("active soul below Level 3 resolves to a level-too-low refusal carrying the level", async () => {
     const { notices, sent } = await groundManually({
       ...withContent,

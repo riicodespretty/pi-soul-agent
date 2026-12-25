@@ -32,6 +32,12 @@ export const persistenceLayer = ActiveSoulPersistence.layer.pipe(
   Layer.provideMerge(Layer.mergeAll(NodeFileSystemLayer, NodePathLayer))
 );
 
+/** The files of the soul bare, whose manifest has no description. */
+export const bareSoul = {
+  "~/.pi/agent/souls/bare/soul.json": '{ "displayName": "Bare" }',
+  "~/.pi/agent/souls/bare/SOUL.md": "Be bare.",
+};
+
 /** The files of the soul coder, whose folder has another name, and of the soul zen, which has an owner. */
 export const twoSouls = {
   "~/.pi/agent/souls/coder-v2/soul.json":

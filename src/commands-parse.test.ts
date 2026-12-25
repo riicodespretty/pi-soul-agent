@@ -121,6 +121,74 @@ describe(parseSoulCommandArgs, () => {
     }
   });
 
+  it.each(["--help", "-h"])("parses '%s' between spaces as help", (flag) => {
+    expect(parseSoulCommandArgs(`  ${flag} `)).toStrictEqual({
+      action: "help",
+    });
+  });
+
+  it("parses a heartbeat mode between spaces, and after two spaces", () => {
+    expect(parseSoulCommandArgs("  --heartbeat  lite ")).toStrictEqual({
+      action: "heartbeat",
+      mode: "lite",
+    });
+  });
+
+  it.each(["--heartbeat lite x", "x --heartbeat lite"])(
+    "parses '%s' as the name of a soul",
+    (args) => {
+      expect(parseSoulCommandArgs(args)).toStrictEqual({
+        action: "activate",
+        level: 2,
+        soulName: args,
+      });
+    }
+  );
+
+  it.each([1, 1000])(
+    "accepts the heartbeat interval %i without a warning",
+    (turns) => {
+      expect(parseSoulCommandArgs(`--heartbeat ${turns}`)).toStrictEqual({
+        action: "heartbeat",
+        mode: turns,
+      });
+    }
+  );
+
+  it("warns about the heartbeat interval 1001", () => {
+    expect(parseSoulCommandArgs("--heartbeat 1001")).toStrictEqual({
+      action: "heartbeat",
+      mode: 1001,
+      warning:
+        "Heartbeat interval 1001 is very large (> 1000 turns); reminders will be rare.",
+    });
+  });
+
+  it.each([
+    "--level = 3",
+    "--level= 3",
+    "--level  3",
+    "--level 12",
+    "--level=12",
+  ])("reads level 3 from 'a %s', and leaves it out of the name", (flag) => {
+    expect(parseSoulCommandArgs(`a ${flag}`)).toStrictEqual({
+      action: "activate",
+      level: 3,
+      soulName: "a",
+    });
+  });
+
+  it.each(["a --levelabc 3", "a --levelx=3"])(
+    "reads no level from '%s'",
+    (args) => {
+      expect(parseSoulCommandArgs(args)).toStrictEqual({
+        action: "activate",
+        level: 2,
+        soulName: args,
+      });
+    }
+  );
+
   it("accepts '--heartbeat 5000' but attaches a warning (> 1000)", () => {
     expect(parseSoulCommandArgs("--heartbeat 5000")).toStrictEqual({
       action: "heartbeat",
