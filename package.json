@@ -37,6 +37,7 @@
   "type": "module",
   "scripts": {
     "test": "node node_modules/vitest/vitest.mjs run",
+    "test.mutation": "stryker run",
     "prepare": "vp config"
   },
   "dependencies": {
@@ -48,7 +49,10 @@
     "@interfere/landmines": "^0.5.0",
     "@oh-my-pi/pi-ai": "^19.8.14",
     "@oh-my-pi/pi-coding-agent": "^19.8.14",
+    "@stryker-mutator/core": "^10.2.0",
+    "@stryker-mutator/vitest-runner": "^10.2.0",
     "@types/node": "^26.6.12",
+    "@vitest/coverage-v8": "5.1.2",
     "eslint-plugin-github": "6.1.2",
     "eslint-plugin-jsdoc": "^65.10.0",
     "eslint-plugin-sonarjs": "^4.2.3",
