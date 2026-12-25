@@ -63,13 +63,17 @@ vp install                                        # after each pull
 vp check                                          # format, lint and types; --fix repairs the first two
 bunx tsc --noEmit                                 # types, checked by TypeScript itself
 bun run test                                      # all tests
-bun run test tests/events.test.ts                 # one file
-bun run test --exclude tests/host.test.ts         # without the real OMP sessions, which take the most time
+bun run test src/events.test.ts                   # one file
+bun run test --exclude test/host.test.ts          # without the real OMP sessions, which take the most time
 omp --no-extensions --extension .pi/extensions/soul.ts   # OMP with this checkout and no installed plugin
 ```
 
 - `bun test` is another command. It starts Bun's own test runner, which cannot run these tests.
 - There is no build and no dev server. OMP runs the TypeScript files.
+- The config of Ultracite is a part of `vite.config.ts`. There is no `oxlint.config.ts` and no `oxfmt.config.ts`.
+- `typescript` stays at version 6, because the lint plugins `github` and `sonarjs` do not load with version 7. `vp check` checks the types with version 7 all the same. `bunx ultracite doctor` does not notice a plugin that does not load, so run `vp check` after each upgrade.
+- An automatic lint fix can change types and results. Run `bunx tsc --noEmit` and the tests after `vp check --fix`.
+- The formatter leaves out `docs/reviews/`, `docs/history-*/`, `test/fixtures/` and this file. `vp install` writes the Vite+ block of this file with its own line breaks.
 - OMP does not load `.pi/extensions` of a project by itself.
 
 ## Architecture — module map
@@ -114,24 +118,62 @@ The Vite+ block above asks for test imports from `vite-plus/test`. This reposito
 
 The tests use the real services on real files. Nothing mocks the file system.
 
-- `stubFolders(files)` in `tests/helpers.ts` maps the home folder and the working folder to new temporary folders that hold only `files`.
-- `createFakeHost()` in `tests/fake-host.ts` is one fake OMP session. It sends events and commands to the extension, and records what the user sees and what the model gets.
-- `tests/compatibility.test.ts` runs a complete soul from `tests/fixtures/` through all levels and commands.
+- A unit test is beside its module, such as `src/loader.test.ts`. Its helpers are in a `*.test-utils.ts` file. `test/` is only for the tests in real OMP sessions and for `test/fixtures/`. The package contains none of them.
+- `stubFolders(files)` in `src/folders.test-utils.ts` maps the home folder and the working folder to new temporary folders that hold only `files`.
+- `createFakeHost()` in `src/fake-host.test-utils.ts` is one fake OMP session. It sends events and commands to the extension, and records what the user sees and what the model gets.
+- `inOrder(items, step)` in `src/in-order.test-utils.ts` runs steps one after the other. Use it in place of `await` in a loop, which is a lint error.
+- `src/compatibility.test.ts` runs a complete soul from `test/fixtures/` through all levels and commands.
 
 ### Tests in real OMP sessions
 
-`tests/host.test.ts` runs the scenarios of `tests/host/harness.ts` in real OMP sessions with OMP's mock model. Use a scenario for what the fake host cannot show: when a message reaches the model, what a compaction leaves over, and how many calls a run needs.
+`test/host.test.ts` runs the scenarios of `test/host/harness.ts` in real OMP sessions with OMP's mock model. Use a scenario for what the fake host cannot show: when a message reaches the model, what a compaction leaves over, and how many calls a run needs.
 
-To add one, write it into `scenarios` in `tests/host/harness.ts`. TypeScript then asks for its process number in `PROCESS_OF` in `tests/host.test.ts`. The processes run at the same time, so choose the one with the least to do.
+To add one, write it into `soul-scenarios`, `beat-scenarios` or `compaction-scenarios.test-utils.ts` in `test/host/`. `steps.test-utils.ts` has shared steps, and `session.test-utils.ts` opens the sessions. TypeScript then asks for its process number in `PROCESS_OF` in `test/host.test.ts`. The processes run at the same time, so choose the one with the least to do.
 
 To run the harness by hand:
 
 ```bash
 bun="$(bun -p process.execPath)"
-HOME="$(mktemp -d)" "$bun" tests/host/harness.ts --scenario "/clear puts the soul of the session into the head"
+HOME="$(mktemp -d)" "$bun" test/host/harness.ts --scenario "/clear puts the soul of the session into the head"
 ```
 
 - It prints one line of JSON for each scenario, with the reason if it failed. Without `--scenario`, it runs all of them.
 - `HOME` must be a new folder in the temporary folder of the system, because the scenarios write to it. The harness refuses any other.
 - The first line finds the real `bun`. The `bun` of Vite+ is a small starter that downloads its runtime again for each new `HOME`.
 - To test another version of the plugin, put the path of its `.pi/extensions/soul.ts` before `--scenario`.
+
+<!-- BEGIN:ultracite-agent-rules -->
+
+# Ultracite
+
+This project lints and formats its code with Ultracite, which runs Oxlint + Oxfmt. The linter enforces the rules, so they aren't listed here. Run it and fix what it reports.
+
+## Commands
+
+- `bunx ultracite fix` formats the code and applies the fixes the linter can make itself.
+- `bunx ultracite check` reports what's left and changes nothing.
+- `bunx ultracite doctor` checks the setup when a command won't run.
+
+`fix` and `check` take file paths, such as `bunx ultracite fix src/app.ts`. Use these commands instead of calling the linter or formatter directly, so the project's config applies.
+
+## After you edit code
+
+1. Run `fix` on the files you changed. Don't format by hand or with another tool.
+2. Change the code to resolve whatever it still reports.
+3. Run `check` on those files before you call the work done.
+
+Leave problems in code you didn't touch, and say that you saw them.
+
+## Fixing what it reports
+
+- Fix the code, not the report. Write it the way the rule asks. Rewording a comment, renaming something or splitting a string until the rule stops matching isn't a fix.
+- Don't add a disable comment, change the lint config, or use `any` or a type assertion to get past a rule, unless you're asked to.
+- When a rule reports a bug, such as a promise nobody awaits, fix the behavior instead of hiding it.
+- If a fix would change what the code does and that may not be wanted, stop and ask. Adding a hook dependency changes when an effect runs, making a lazy `import()` static changes when a module loads, and hoisting a regex with the `g` flag shares its position between calls.
+- If the usual fix doesn't fit, leave the code and say why: a TODO that's still true, a long function that reads clearly from top to bottom, an order the code depends on.
+- Make a clickable `<div>` a `<button>` or a link. Don't give the `<div>` a `role` and a key handler.
+- Break an import cycle by moving the shared code into a module both sides import.
+
+Configuration, presets and upgrades are covered by the `ultracite` skill, if you have it, and by https://www.ultracite.ai/llms.txt.
+
+<!-- END:ultracite-agent-rules -->

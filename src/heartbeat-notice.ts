@@ -7,10 +7,9 @@ export interface HiddenMessage {
 }
 
 /** The hidden message with the heartbeat text of the active soul. */
-export function heartbeatMessage(heartbeatContent: string): HiddenMessage {
-  return {
+export const heartbeatMessage = (heartbeatContent: string) =>
+  ({
     customType: "soul-heartbeat-reminder",
     content: `<system-notice>\nSoul heartbeat grounding — active soul's HEARTBEAT.md:\n\n${heartbeatContent.trim()}\n</system-notice>`,
     display: false,
-  };
-}
+  }) satisfies HiddenMessage;

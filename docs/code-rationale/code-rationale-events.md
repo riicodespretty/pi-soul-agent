@@ -6,6 +6,20 @@
 
 `turn_end` adds 1 to the count. After an activation, the next turn is the activation turn and must count 0 ([ADR 0001](../adr/0001-heartbeat-anchors-to-activation.md)), so a new schedule starts at -1. A compaction is itself turn 0, so its schedule starts at 0 and the next turn counts 1.
 
+## What a conversation remembers
+
+A conversation in `src/session-soul.ts` has these fields:
+
+- `head` holds the soul text that the system prompt has, if there is one. While it is free (`isFree`), the next prompt pins the current soul in its place, unless a turn ends first.
+- `turns` counts the turns since the activation turn or the last compaction.
+- `beat` says whether a heartbeat is due or offered.
+- `awaitsAnswer` is true until the model has answered the last prompt.
+- `queued` holds the soul text of a message that OMP has for the next call of the run. When `queued` is there without a text, the message said that no soul is active.
+
+In all of these fields, a missing soul text stands for no soul.
+
+The read of the saved soul is not in the conversation, because it belongs to the session. It does not exist until somebody needs the soul. A failed read removes it, so the next prompt tries again.
+
 ## The next heartbeat is not stored
 
 `isBeat` finds it from the count and the mode. `full` is the ramp 6, 18, 36, and after it every multiple of 108. These numbers are the products of 6, 3, 2 and 3 from left to right. An older version stored the turn of the next heartbeat. When this value stopped moving, no heartbeat came for the rest of the session. A value that is not stored cannot go wrong.
@@ -57,7 +71,7 @@ An `aside` is not in the history until the next call. Until then, `queued` holds
 
 Both are [known limits](../adr/0003-one-soul-per-session-with-a-pinned-prompt-block.md#known-limits).
 
-After a compaction, `compact` asks two questions: had the model read the soul before the compaction, and does it still read it now? Only a soul that got lost in between goes out again. For the first question, it looks at the history up to the compaction entry.
+After a compaction, `compact` asks two questions: had the model read the soul before the compaction, and does it still read it now? Only a soul that got lost in between goes out again. A message that was not in the history before the compaction needs no copy, because it still goes with the prompt. For the first question, it looks at the history up to the compaction entry.
 
 OMP can also cut a long text out of an old message. A notice that was cut counts as another soul, so the plugin sends the soul again. For the same reason, the soul text stands outside of the `<system-notice>` tag: OMP can cut a long text that stands between two tags.
 

@@ -6,22 +6,22 @@ The code began as a port of `@vtstech/pi-soul` to [Effect](https://effect.websit
 
 ## Modules
 
-| File                       | What it does                                                                                                                    |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `.pi/extensions/soul.ts`   | The entry. It makes the runtime and the session state, and registers the commands and the event handlers.                       |
-| `src/runtime.ts`           | `makeRuntime` builds the services that all handlers use.                                                                        |
-| `src/session-soul.ts`      | `makeSoulSession` holds the state of one session. It decides what goes into the system prompt and which message the model gets. |
-| `src/events.ts`            | Turns the events of OMP into calls of the session state, and sends the messages that come back.                                 |
-| `src/commands.ts`          | The commands `/soul`, `/soul-list`, `/soul-info` and `/soul-heartbeat`, and the tab completion.                                 |
-| `src/loader.ts`            | The service `SoulSpecLoader`. `list` finds all souls, and `load` reads one of them.                                             |
-| `src/persistence.ts`       | The service `ActiveSoulPersistence`. It saves, loads and clears the default soul in `~/.pi/agent/.active-soul.json`.            |
-| `src/system-prompt.ts`     | `buildSystemPrompt` turns a soul into the text that the model reads. It reads no file.                                          |
-| `src/heartbeat-notice.ts`  | The message of a heartbeat.                                                                                                     |
-| `src/types.ts`             | The schemas for `soul.json` and for the default soul. The TypeScript types come from them.                                      |
-| `src/errors.ts`            | The three error types.                                                                                                          |
-| `src/services/soul-fs.ts`  | Reads JSON, manifests and the text files of a soul. It checks that a file is a regular one and lies in the soul folder.         |
-| `src/logger.ts`            | Sends the logs of Effect to the log file of OMP, from the level Info on. `PI_EXTENSIONS_DEBUG=1` lowers the level to Debug.     |
-| `src/helpers/notify-ui.ts` | Shows a notice to the user, removes control characters from such texts, and describes an error in words.                        |
+| File | What it does |
+| --- | --- |
+| `.pi/extensions/soul.ts` | The entry. It makes the runtime and the session state, and registers the commands and the event handlers. |
+| `src/runtime.ts` | `makeRuntime` builds the services that all handlers use. |
+| `src/session-soul.ts` | `makeSoulSession` holds the state of one session. It decides what goes into the system prompt and which message the model gets. |
+| `src/events.ts` | Turns the events of OMP into calls of the session state, and sends the messages that come back. |
+| `src/commands.ts` | The commands `/soul`, `/soul-list`, `/soul-info` and `/soul-heartbeat`, and the tab completion. |
+| `src/loader.ts` | The service `SoulSpecLoader`. `list` finds all souls, and `load` reads one of them. |
+| `src/persistence.ts` | The service `ActiveSoulPersistence`. It saves, loads and clears the default soul in `~/.pi/agent/.active-soul.json`. |
+| `src/system-prompt.ts` | `buildSystemPrompt` turns a soul into the text that the model reads. It reads no file. |
+| `src/heartbeat-notice.ts` | The message of a heartbeat. |
+| `src/types.ts` | The schemas for `soul.json` and for the default soul. The TypeScript types come from them. |
+| `src/errors.ts` | The three error types. |
+| `src/services/soul-fs.ts` | Reads JSON, manifests and the text files of a soul. It checks that a file is a regular one and lies in the soul folder. |
+| `src/logger.ts` | Sends the logs of Effect to the log file of OMP, from the level Info on. `PI_EXTENSIONS_DEBUG=1` lowers the level to Debug. |
+| `src/helpers/notify-ui.ts` | Shows a notice to the user, removes control characters from such texts, and describes an error in words. |
 
 ## One instance for each session
 
@@ -42,14 +42,14 @@ It does not store which soul the model read last. It finds that in the session h
 
 ## Events
 
-| Event                | What the plugin does                                                                                                                                                                                                                            |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `session_start`      | Looks for souls, so that tab completion knows them. Loads the default soul and shows its name, or shows how many souls there are.                                                                                                               |
-| `session_switch`     | `new`: starts again with the default soul, and shows the same notice when OMP has emptied the screen. `resume`: starts again with the default soul, without a notice. `fork`: changes nothing. OMP sends it only for a fork in the same window. |
-| `session_clear`      | Starts a new conversation with the same soul.                                                                                                                                                                                                   |
-| `session_compact`    | Restarts the heartbeats. Between two runs, the next prompt then pins a new head block. Before the first answer to a prompt, it sends a lost soul notice again.                                                                                  |
-| `before_agent_start` | Adds the head block after the blocks of OMP, and sends at most one message with the prompt. Does nothing on `revive`, when OMP wakes a parked subagent.                                                                                         |
-| `turn_end`           | Counts the turn, and checks whether the system prompt still has the head block. If the run surely goes on, it sends at most one message.                                                                                                        |
+| Event | What the plugin does |
+| --- | --- |
+| `session_start` | Looks for souls, so that tab completion knows them. Loads the default soul and shows its name, or shows how many souls there are. |
+| `session_switch` | `new`: starts again with the default soul, and shows the same notice when OMP has emptied the screen. `resume`: starts again with the default soul, without a notice. `fork`: changes nothing. OMP sends it only for a fork in the same window. |
+| `session_clear` | Starts a new conversation with the same soul. |
+| `session_compact` | Restarts the heartbeats. Between two runs, the next prompt then pins a new head block. Before the first answer to a prompt, it sends a lost soul notice again. |
+| `before_agent_start` | Adds the head block after the blocks of OMP, and sends at most one message with the prompt. Does nothing on `revive`, when OMP wakes a parked subagent. |
+| `turn_end` | Counts the turn, and checks whether the system prompt still has the head block. If the run surely goes on, it sends at most one message. |
 
 The plugin has no handler for tool events, on purpose: ADR 0003 says why.
 
@@ -57,22 +57,22 @@ The plugin has no handler for tool events, on purpose: ADR 0003 says why.
 
 The user does not see these messages.
 
-| Type                      | What it says                                                | Where the text comes from |
-| ------------------------- | ----------------------------------------------------------- | ------------------------- |
-| `soulspec`                | The soul has changed. It holds the whole text of the soul.  | `src/session-soul.ts`     |
-| `soulspec-clear`          | No soul is active any more.                                 | `src/session-soul.ts`     |
+| Type | What it says | Where the text comes from |
+| --- | --- | --- |
+| `soulspec` | The soul has changed. It holds the whole text of the soul. | `src/session-soul.ts` |
+| `soulspec-clear` | No soul is active any more. | `src/session-soul.ts` |
 | `soul-heartbeat-reminder` | A heartbeat, scheduled or by hand. It holds `HEARTBEAT.md`. | `src/heartbeat-notice.ts` |
 
 ## Commands
 
-| Command                    | What it does                                                                                         |
-| -------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `/soul <name> [--level N]` | Loads a soul for this session and saves it as the default. The level is 2 when none is given.        |
-| `/soul --clear`            | Leaves this session without a soul, and later sessions without a default.                            |
-| `/soul --heartbeat <mode>` | Sets how often heartbeats come, also in the default.                                                 |
-| `/soul-list`               | Lists all souls by key.                                                                              |
-| `/soul-info [--full]`      | Shows the soul of this session: summary, folder, level, avatar and safety laws, and the prompt text. |
-| `/soul-heartbeat`          | Sends a heartbeat at once.                                                                           |
+| Command | What it does |
+| --- | --- |
+| `/soul <name> [--level N]` | Loads a soul for this session and saves it as the default. The level is 2 when none is given. |
+| `/soul --clear` | Leaves this session without a soul, and later sessions without a default. |
+| `/soul --heartbeat <mode>` | Sets how often heartbeats come, also in the default. |
+| `/soul-list` | Lists all souls by key. |
+| `/soul-info [--full]` | Shows the soul of this session: summary, folder, level, avatar and safety laws, and the prompt text. |
+| `/soul-heartbeat` | Sends a heartbeat at once. |
 
 Each command also looks for souls again, so tab completion knows new ones. OMP wants the completions at once, so they come from memory.
 
@@ -87,11 +87,11 @@ OMP calls plain functions that return a promise. The code behind them is written
 
 ## Errors
 
-| Error                | What failed                                                                           |
-| -------------------- | ------------------------------------------------------------------------------------- |
-| `ManifestParseError` | A JSON file that is not valid JSON, or a `soul.json` that does not fit the schema     |
-| `FileSystemError`    | A file that cannot be read, or the default soul that cannot be read, saved or removed |
-| `SoulLoadError`      | A soul that cannot be loaded. It is the only error that `SoulSpecLoader` gives out.   |
+| Error | What failed |
+| --- | --- |
+| `ManifestParseError` | A JSON file that is not valid JSON, or a `soul.json` that does not fit the schema |
+| `FileSystemError` | A file that cannot be read, or the default soul that cannot be read, saved or removed |
+| `SoulLoadError` | A soul that cannot be loaded. It is the only error that `SoulSpecLoader` gives out. |
 
 `/soul --heartbeat` without a soul gives a `FileSystemError` too.
 

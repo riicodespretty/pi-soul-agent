@@ -4,13 +4,15 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { text } from "node:stream/consumers";
+
+import { Schema } from "effect";
 import { beforeAll, describe, expect, it } from "vitest";
+
 import type { ScenarioName } from "./host/harness";
 
 const ROOT = path.join(import.meta.dirname, "..");
 const PROCESS_SECONDS = 300;
 
-/** The process that runs each scenario. All processes run at once, and take about the same time. */
 const PROCESS_OF: Record<ScenarioName, number> = {
   "the soul is one more block after OMP's own blocks, and /soul adds one message": 1,
   "a rewind to before the soul message sends it again": 1,
@@ -70,52 +72,95 @@ const PROCESS_OF: Record<ScenarioName, number> = {
   "the plugin has no handler that turns off the early start of subagents": 5,
 };
 
-/** Runs scenarios in a new process that shares nothing with this one, also not the home folder. */
-async function runHarness(bun: string, scenarios: readonly string[]) {
+const HarnessLine = Schema.fromJsonString(
+  Schema.Struct({
+    failure: Schema.optionalKey(Schema.String),
+    scenario: Schema.String,
+  })
+);
+
+const decodeLine = Schema.decodeUnknownSync(HarnessLine);
+
+const findRealBun = () => {
+  const bunOnPath = (process.env.PATH ?? "")
+    .split(path.delimiter)
+    .map((folder) => path.join(folder, "bun"))
+    .find((file) => fs.existsSync(file));
+
+  if (bunOnPath === undefined) {
+    throw new Error("bun is not in PATH");
+  }
+
+  return execFileSync(bunOnPath, ["-p", "process.execPath"], {
+    cwd: ROOT,
+    encoding: "utf-8",
+  }).trim();
+};
+
+const runHarness = async (bun: string, scenarios: readonly string[]) => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "pi-soul-agent-host-"));
   const { PATH, TMPDIR } = process.env;
+
   const harness = spawn(
     bun,
-    ["tests/host/harness.ts", ...scenarios.flatMap((name) => ["--scenario", name])],
+    [
+      "test/host/harness.ts",
+      ...scenarios.flatMap((name) => ["--scenario", name]),
+    ],
     {
       cwd: ROOT,
-      env: { PATH, TMPDIR, LANG: "en_US.UTF-8", HOME: home },
+      env: { PATH, TMPDIR, HOME: home, LANG: "en_US.UTF-8" },
+      killSignal: "SIGKILL",
       stdio: ["ignore", "pipe", "pipe"],
       timeout: PROCESS_SECONDS * 1000,
-      killSignal: "SIGKILL",
-    },
+    }
   );
-  const [stdout, stderr, [exitCode, signal]] = await Promise.all([
+
+  const [stdout, stderr] = await Promise.all([
     text(harness.stdout),
     text(harness.stderr),
     once(harness, "close"),
   ]);
-  fs.rmSync(home, { recursive: true, force: true });
-  return { stdout, ending: `The process ended with ${signal ?? `code ${exitCode}`}.\n${stderr}` };
-}
+
+  fs.rmSync(home, { force: true, recursive: true });
+
+  const cause = harness.signalCode ?? `code ${harness.exitCode}`;
+
+  return {
+    ending: `The process ended with ${cause}.\n${stderr}`,
+    stdout,
+  };
+};
 
 describe("in a real OMP session", () => {
   const failures = new Map<string, string | undefined>();
 
   beforeAll(
     async () => {
-      // NOTE: `bun` can be a shim, and a shim downloads its runtime again for every new home folder.
-      const bun = execFileSync("bun", ["-p", "process.execPath"], { cwd: ROOT, encoding: "utf8" });
+      const bun = findRealBun();
 
-      const runs = [...new Set(Object.values(PROCESS_OF))].map(async (number) => {
-        const names = Object.entries(PROCESS_OF)
-          .filter(([, itsNumber]) => itsNumber === number)
-          .map(([name]) => name);
-        const { stdout, ending } = await runHarness(bun.trim(), names);
-        for (const name of names) failures.set(name, `It did not run. ${ending}`);
-        for (const line of stdout.split("\n").filter(Boolean)) {
-          const result: { scenario: string; failure?: string } = JSON.parse(line);
-          failures.set(result.scenario, result.failure);
+      const runs = [...new Set(Object.values(PROCESS_OF))].map(
+        async (number) => {
+          const names = Object.entries(PROCESS_OF)
+            .filter(([, itsNumber]) => itsNumber === number)
+            .map(([name]) => name);
+
+          const { ending, stdout } = await runHarness(bun, names);
+
+          for (const name of names) {
+            failures.set(name, `It did not run. ${ending}`);
+          }
+
+          for (const line of stdout.split("\n").filter(Boolean)) {
+            const { failure, scenario } = decodeLine(line);
+            failures.set(scenario, failure);
+          }
         }
-      });
+      );
+
       await Promise.all(runs);
     },
-    (PROCESS_SECONDS + 60) * 1000,
+    (PROCESS_SECONDS + 60) * 1000
   );
 
   it.each(Object.keys(PROCESS_OF))("%s", (name) => {

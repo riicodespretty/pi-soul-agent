@@ -4,9 +4,7 @@
 
 **SoulSpec personas for the [OMP](https://omp.sh) coding agent — built with [Effect](https://effect.website)**
 
-[![OMP plugin](https://img.shields.io/badge/OMP-plugin-blueviolet)](https://omp.sh)
-[![Effect](https://img.shields.io/badge/Effect-v4-purple)](https://effect.website)
-[![Install](https://img.shields.io/badge/Install-omp%20plugin%20install-blue)](#installation)
+[![OMP plugin](https://img.shields.io/badge/OMP-plugin-blueviolet)](https://omp.sh) [![Effect](https://img.shields.io/badge/Effect-v4-purple)](https://effect.website) [![Install](https://img.shields.io/badge/Install-omp%20plugin%20install-blue)](#installation)
 
 </div>
 
@@ -105,15 +103,15 @@ Type these commands in OMP:
 /soul --clear                    takes the soul away
 ```
 
-| Command                    | What it does                                                                                      |
-| -------------------------- | ------------------------------------------------------------------------------------------------- |
-| `/soul <name> [--level N]` | Gives this session a soul, and makes it the default for new sessions                              |
-| `/soul --clear`            | Takes the soul away from this session, and from new sessions                                      |
-| `/soul --heartbeat <mode>` | Sets how often heartbeats come                                                                    |
-| `/soul --help`             | Shows how to use `/soul`                                                                          |
-| `/soul-list`               | Lists all souls                                                                                   |
-| `/soul-info [--full]`      | Shows the soul: name, folder, level, avatar and safety laws. `--full` adds the text for the model |
-| `/soul-heartbeat`          | Sends a heartbeat now                                                                             |
+| Command | What it does |
+| --- | --- |
+| `/soul <name> [--level N]` | Gives this session a soul, and makes it the default for new sessions |
+| `/soul --clear` | Takes the soul away from this session, and from new sessions |
+| `/soul --heartbeat <mode>` | Sets how often heartbeats come |
+| `/soul --help` | Shows how to use `/soul` |
+| `/soul-list` | Lists all souls |
+| `/soul-info [--full]` | Shows the soul: name, folder, level, avatar and safety laws. `--full` adds the text for the model |
+| `/soul-heartbeat` | Sends a heartbeat now |
 
 After `/soul `, the tab key completes the names of souls. After a dash, it completes `--clear`, `--help` and `--heartbeat`. `-c`, `-h` and `-f` are the short forms of `--clear`, `--help` and `--full`.
 
@@ -121,11 +119,11 @@ After `/soul `, the tab key completes the names of souls. After a dash, it compl
 
 The level says how much of a soul the model gets. Each level adds text, and text costs tokens.
 
-| Level | What the model gets                                                               |
-| ----- | --------------------------------------------------------------------------------- |
-| 1     | The name and a one-line summary                                                   |
-| 2     | The persona: `SOUL.md`, `IDENTITY.md` and `RULES.md`. This is the default.        |
-| 3     | Also `STYLE.md`, `AGENTS.md`, the user template, the examples, and the heartbeats |
+| Level | What the model gets |
+| --- | --- |
+| 1 | The name and a one-line summary |
+| 2 | The persona: `SOUL.md`, `IDENTITY.md` and `RULES.md`. This is the default. |
+| 3 | Also `STYLE.md`, `AGENTS.md`, the user template, the examples, and the heartbeats |
 
 ### Each session has its own soul
 
@@ -141,12 +139,12 @@ In a long session, an agent can lose sight of its soul. So the plugin sends it t
 
 `/soul --heartbeat <mode>` sets how often they come:
 
-| Mode                   | When a heartbeat comes                               |
-| ---------------------- | ---------------------------------------------------- |
-| `lite`                 | Every 6 turns. This is the default.                  |
-| `full`                 | On turns 6, 18, 36 and 108, and then every 108 turns |
-| a number, such as `10` | Every 10 turns. Any whole number from 1 on works.    |
-| `off`                  | Never                                                |
+| Mode | When a heartbeat comes |
+| --- | --- |
+| `lite` | Every 6 turns. This is the default. |
+| `full` | On turns 6, 18, 36 and 108, and then every 108 turns |
+| a number, such as `10` | Every 10 turns. Any whole number from 1 on works. |
+| `off` | Never |
 
 A turn is one answer of the model with the tools that it uses. The count begins with the turn after `/soul`, which counts as 0. It begins again:
 
@@ -160,13 +158,13 @@ A heartbeat waits for a moment that costs nothing: the end of a tool step withou
 
 **The beads behind `full`.** The mode follows a Buddhist [mala](https://en.wikipedia.org/wiki/Japamala), a string of 108 beads: frequent reminders at the beginning, and then a slow and steady pulse.
 
-| Heartbeat | Turn | Gap | Bead     | Meaning                                            |
-| --------- | ---- | --- | -------- | -------------------------------------------------- |
-| 1         | 6    | 6   | Senses   | Touch, taste, smell, sight, hearing, consciousness |
-| 2         | 18   | 12  | Feelings | Pleasant, unpleasant, neutral                      |
-| 3         | 36   | 18  | States   | Attached, or detached                              |
-| 4         | 108  | 72  | Times    | Past, present, future                              |
-| 5         | 216  | 108 | —        | From here on, one heartbeat every 108 turns        |
+| Heartbeat | Turn | Gap | Bead | Meaning |
+| --- | --- | --- | --- | --- |
+| 1 | 6 | 6 | Senses | Touch, taste, smell, sight, hearing, consciousness |
+| 2 | 18 | 12 | Feelings | Pleasant, unpleasant, neutral |
+| 3 | 36 | 18 | States | Attached, or detached |
+| 4 | 108 | 72 | Times | Past, present, future |
+| 5 | 216 | 108 | — | From here on, one heartbeat every 108 turns |
 
 Each turn number is the one before it times the next factor of 6 × 3 × 2 × 3 = 108. That is the number of mental disturbances ([kleshas](<https://en.wikipedia.org/wiki/Kleshas_(Buddhism)>)) to overcome.
 
@@ -178,16 +176,16 @@ Each turn number is the one before it times the next factor of 6 × 3 × 2 × 3 
 
 The plugin looks in these folders. If two of them have a soul with the same name, the first one counts.
 
-| Order | Folder                         | What it is for                                       |
-| ----- | ------------------------------ | ---------------------------------------------------- |
-| 1     | `~/.omp/agent/souls/`          | Your own souls                                       |
-| 2     | `~/.pi/agent/souls/`           | Your own souls, in the folder of earlier versions    |
-| 3     | `~/.clawsouls/souls/`          | A folder of the ClawSouls tool                       |
-| 4     | `~/.openclaw/souls/clawsouls/` | Souls by ClawSouls, installed with its tool          |
-| 5     | `~/.openclaw/souls/`           | Souls by other authors, installed with the same tool |
-| 6     | `.omp/souls/`                  | Souls of the project that you work in                |
-| 7     | `.pi/souls/`                   | The same, in the folder of earlier versions          |
-| 8     | `./souls/`                     | Souls in the current folder                          |
+| Order | Folder | What it is for |
+| --- | --- | --- |
+| 1 | `~/.omp/agent/souls/` | Your own souls |
+| 2 | `~/.pi/agent/souls/` | Your own souls, in the folder of earlier versions |
+| 3 | `~/.clawsouls/souls/` | A folder of the ClawSouls tool |
+| 4 | `~/.openclaw/souls/clawsouls/` | Souls by ClawSouls, installed with its tool |
+| 5 | `~/.openclaw/souls/` | Souls by other authors, installed with the same tool |
+| 6 | `.omp/souls/` | Souls of the project that you work in |
+| 7 | `.pi/souls/` | The same, in the folder of earlier versions |
+| 8 | `./souls/` | Souls in the current folder |
 
 A soul is a folder with a `soul.json`. Its folder name is its name for `/soul`. A soul can also lie one level deeper, in a folder of its author: its name is then `<author>/<name>`. `/soul` also accepts the `name` from the `soul.json`. Upper and lower case matter.
 
@@ -223,15 +221,15 @@ The plugin finds the files above by their names. The manifest can also name file
 
 The plugin reads SoulSpec 0.5, 0.5.3 and the draft of 0.6. The [specification](https://github.com/clawsouls/soulspec/tree/main/docs/spec) lists all fields. The plugin uses these:
 
-| Field                                                                               | What the plugin does with it                                                                                                                               |
-| ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `displayName`, `description`, `disclosure.summary`                                  | Shows the name with the summary, or with the description when there is no summary. At level 1, the model gets the same.                                    |
-| `files`, `examples`                                                                 | Reads the files that they name. A path must stay inside the folder of the soul. The user template and the examples are read only when they are named here. |
-| `files.avatar`, `files.avatarAlt`                                                   | `/soul-info` shows them. The plugin never opens the picture.                                                                                               |
-| `environment`                                                                       | `virtual` is the default, for an agent without a body. With any other value, the model also gets the fields in the next two rows.                          |
-| `interactionMode`, `hardwareConstraints`, `sensors`, `actuators`, `safety.physical` | Describe the body of the agent to the model.                                                                                                               |
-| `safety.laws`                                                                       | `/soul-info` lists them by priority. The model of a virtual soul does not get them from here, so write them into `SOUL.md` too, as SoulSpec advises.       |
-| `deprecated`, `supersededBy`                                                        | `/soul` shows a warning and names the successor.                                                                                                           |
+| Field | What the plugin does with it |
+| --- | --- |
+| `displayName`, `description`, `disclosure.summary` | Shows the name with the summary, or with the description when there is no summary. At level 1, the model gets the same. |
+| `files`, `examples` | Reads the files that they name. A path must stay inside the folder of the soul. The user template and the examples are read only when they are named here. |
+| `files.avatar`, `files.avatarAlt` | `/soul-info` shows them. The plugin never opens the picture. |
+| `environment` | `virtual` is the default, for an agent without a body. With any other value, the model also gets the fields in the next two rows. |
+| `interactionMode`, `hardwareConstraints`, `sensors`, `actuators`, `safety.physical` | Describe the body of the agent to the model. |
+| `safety.laws` | `/soul-info` lists them by priority. The model of a virtual soul does not get them from here, so write them into `SOUL.md` too, as SoulSpec advises. |
+| `deprecated`, `supersededBy` | `/soul` shows a warning and names the successor. |
 
 When a text file that `files` or `examples` names is missing, the soul does not load at a level that reads this file. The exception is `files.rules`: the soul then loads without these rules, and the log of OMP says so.
 
@@ -261,15 +259,15 @@ This project exists to learn:
 
 ### Differences from `@vtstech/pi-soul`
 
-| Aspect             | Original (`@vtstech/pi-soul`)                                  | This port                                                    |
-| ------------------ | -------------------------------------------------------------- | ------------------------------------------------------------ |
-| **Host**           | Pi                                                             | OMP                                                          |
-| **Language**       | Imperative TypeScript (`fs.existsSync`, `JSON.parse`, classes) | Effect 4 (`Context.Service`, `Layer`, `Schema`)              |
-| **Error handling** | `try/catch`, `throw new Error(...)`                            | `Data.TaggedError`; the type of each Effect names its errors |
-| **File I/O**       | `fs.readFileSync`, `fs.writeFileSync`                          | The `FileSystem` service of Effect                           |
-| **State**          | Module-level globals                                           | One state object for each session                            |
-| **Build tools**    | `tsconfig.compile.json`, esbuild                               | No build: OMP runs the TypeScript files                      |
-| **Heartbeat**      | Loaded into system prompt at level 3                           | Sent as hidden messages on a schedule                        |
+| Aspect | Original (`@vtstech/pi-soul`) | This port |
+| --- | --- | --- |
+| **Host** | Pi | OMP |
+| **Language** | Imperative TypeScript (`fs.existsSync`, `JSON.parse`, classes) | Effect 4 (`Context.Service`, `Layer`, `Schema`) |
+| **Error handling** | `try/catch`, `throw new Error(...)` | `Data.TaggedError`; the type of each Effect names its errors |
+| **File I/O** | `fs.readFileSync`, `fs.writeFileSync` | The `FileSystem` service of Effect |
+| **State** | Module-level globals | One state object for each session |
+| **Build tools** | `tsconfig.compile.json`, esbuild | No build: OMP runs the TypeScript files |
+| **Heartbeat** | Loaded into system prompt at level 3 | Sent as hidden messages on a schedule |
 
 ---
 
