@@ -26,7 +26,7 @@ So the soul has to be there before the first turn ends. A normal prompt reads it
 
 ## The notice of a new session comes late
 
-After `/new`, OMP waits for the handlers of `session_switch` and then empties the screen. A notice from inside the handler would be gone before anybody sees it. So the handler waits only until the soul is there. The notice comes on its own after that. It has to read the search folders first, and OMP empties the screen while the plugin still waits for the disk. Only a slow handler of another extension can still make the notice disappear.
+After `/new`, OMP waits for the handlers of `session_switch` and then empties the screen. A notice from inside the handler would be gone before anybody sees it. So the handler waits only until the soul is there. The notice comes on its own after that. It has to read the search folders first, and OMP empties the screen while the plugin still waits for the disk. Another extension can still make the notice disappear: with a slow handler for `session_switch`, or with a slow `setup` when it opens the new session itself.
 
 A test checks that the notice comes after the handler is done.
 

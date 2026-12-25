@@ -95,7 +95,7 @@ omp --no-extensions --extension .pi/extensions/soul.ts   # OMP with this checkou
 
 ### Event-handler bridge (the repeated seam)
 
-Each handler asks the session state or a service for an Effect, maps the result to a notice or to the answer that OMP expects, and runs it with `runtime.runPromise`. If the Effect can fail, `notifyFailure(ctx, headline)` turns the failure into an error notice.
+Each handler asks the session state or a service for an Effect, maps the result to a notice or to the answer that OMP expects, and runs it with `runtime.runPromise`. If the Effect can fail, `notifyFailure(ctx, headline)` turns the failure into an error notice. Only the notice of a new session runs with `runtime.runFork`, because it must come after the handler: see `docs/code-rationale/code-rationale-events.md`.
 
 ## Gotchas
 

@@ -74,7 +74,11 @@ A pack of SoulSpec 0.6 must hold a `SOUL.md` too, so it loads like any other sou
 
 ## Consequences
 
-- Some souls that 1.2.1 loaded no longer load: a soul with a path that leads out of its folder, a soul that needs a file behind a link that leads out, and at Levels 2 and 3 a soul with an empty `files.soul` and no `SOUL.md`.
+- Some souls that 1.2.1 loaded no longer load:
+  - a soul with an absolute path, a `..` segment or a backslash in one of its paths, also when 1.2.1 found the file inside the folder
+  - a soul that needs a file behind a link that leads out of its folder
+  - at Levels 2 and 3, a soul with an empty `files.soul` and no `SOUL.md`
+  - a soul that lies deeper than `<owner>/<name>`, or inside the folder of another soul
 - `/soul` compares names exactly. On macOS, `/soul Coder` found the folder `coder` before. Now it does not. The same is true for a letter with an accent, when the typed name and the folder name have it in different Unicode forms.
 - Hidden folders and the folder `_backup`, where ClawSouls keeps old copies, are not searched any more. Neither is a folder with control characters in its name, because tab completion would put them into the input line.
 - `~/.omp/agent/souls` and `~/.clawsouls/souls` are new and come before older folders. A soul there wins over one with the same key in an older folder.

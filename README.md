@@ -59,7 +59,7 @@ You need this only if you use other extensions too.
 
 OMP calls its extensions one after another, in the order in which it loaded them. Some extensions react to the end of each turn (`turn_end`). When OMP loads such an extension before this plugin, a heartbeat or a changed soul in the middle of a run reaches the model one call late. If the run ends there, OMP calls the model once more, and you pay for that call.
 
-A link in OMP's extension folder puts this plugin before all other installed plugins:
+A link in OMP's extension folder puts this plugin before most other installed plugins:
 
 ```bash
 mkdir -p ~/.omp/agent/extensions
@@ -69,6 +69,7 @@ ln -s ~/.omp/plugins/node_modules/pi-soul-agent ~/.omp/agent/extensions/pi-soul-
 - OMP still loads the plugin only once.
 - Some extensions still load earlier: single files and real folders with a `package.json` in `~/.omp/agent/extensions`, and all extensions in the `.omp/extensions` folder of a project.
 - Another linked folder in `~/.omp/agent/extensions` can load earlier too. OMP reads all links at the same time, so their order can change with each start.
+- An extension with a keyboard shortcut, a model provider or a message renderer loads earlier too. OMP needs these for its first screen, so from the second start on it loads them before all others. The link does not change that.
 - While the link exists, `omp plugin disable pi-soul-agent` does not stop the plugin. Remove the link too:
 
 ```bash
@@ -232,7 +233,7 @@ The plugin reads SoulSpec 0.5, 0.5.3 and the draft of 0.6. The [specification](h
 | `safety.laws`                                                                       | `/soul-info` lists them by priority. The model of a virtual soul does not get them from here, so write them into `SOUL.md` too, as SoulSpec advises.       |
 | `deprecated`, `supersededBy`                                                        | `/soul` shows a warning and names the successor.                                                                                                           |
 
-When a text file that `files` or `examples` names is missing, the soul does not load. The exception is `files.rules`: the soul then loads without these rules, and the log of OMP says so.
+When a text file that `files` or `examples` names is missing, the soul does not load at a level that reads this file. The exception is `files.rules`: the soul then loads without these rules, and the log of OMP says so.
 
 A soul with `"type": "pack"` loads like any other. The plugin does not use its skills, tools and memory.
 

@@ -83,7 +83,7 @@ OMP calls plain functions that return a promise. The code behind them is written
 1. It asks the session state or a service for an Effect.
 2. `Effect.map` turns the result into a notice for the user, or into the answer that OMP expects.
 3. `notifyFailure` turns a failure into an error notice that names the cause. An Effect that cannot fail does not need this step. TypeScript knows which ones can.
-4. `runtime.runPromise` runs the Effect.
+4. `runtime.runPromise` runs the Effect. Only the notice of a new session runs with `runtime.runFork`, because it [must come after the handler](../code-rationale/code-rationale-events.md#the-notice-of-a-new-session-comes-late).
 
 ## Errors
 
