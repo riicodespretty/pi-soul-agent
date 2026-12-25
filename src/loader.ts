@@ -29,8 +29,6 @@ const SOUL_SEARCH_PATHS = [
 
 const SKIPPED_NAME = /^\.|^_backup$|\p{Cc}/u;
 
-const ManifestNameSchema = S.Struct({ name: S.String });
-
 const logAndLeaveOut = Effect.catch(
   ({ message }: { readonly message: string }) =>
     Effect.logWarning(`[loader] ${message}`)
@@ -63,22 +61,19 @@ const kindOfEntry = (fs: FileSystem, entry: string) =>
   Effect.gen(function* inspectEntry() {
     const { type } = yield* fs.stat(entry);
 
-    if (type !== "Directory") {
-      return "file";
-    }
+    const isDirectory = type === "Directory";
+    const holdsKey = isDirectory && (yield* fs.exists(`${entry}/soul.json`));
 
-    return (yield* fs.exists(`${entry}/soul.json`)) ? "soul" : "folder";
-  }).pipe(Effect.orElseSucceed(() => "unreadable"));
-
-const holdsKey = (kind: string) => kind === "soul" || kind === "unreadable";
+    return { holdsKey, isFolder: isDirectory && !holdsKey };
+  }).pipe(Effect.orElseSucceed(() => ({ holdsKey: true, isFolder: false })));
 
 const keysIn = (fs: FileSystem, root: string, name: string) =>
   Effect.gen(function* findKeys() {
     const folder = `${root}/${name}`;
-    const kind = yield* kindOfEntry(fs, folder);
+    const { holdsKey, isFolder } = yield* kindOfEntry(fs, folder);
 
-    if (kind !== "folder") {
-      return holdsKey(kind) ? [name] : [];
+    if (!isFolder) {
+      return holdsKey ? [name] : [];
     }
 
     const innerNames = yield* namesIn(fs, folder);
@@ -86,8 +81,8 @@ const keysIn = (fs: FileSystem, root: string, name: string) =>
     const keys = yield* Effect.all(
       Array.from(innerNames, (innerName) =>
         kindOfEntry(fs, `${folder}/${innerName}`).pipe(
-          Effect.map((innerKind) =>
-            holdsKey(innerKind) ? [`${name}/${innerName}`] : []
+          Effect.map((inner) =>
+            inner.holdsKey ? [`${name}/${innerName}`] : []
           )
         )
       )
@@ -124,11 +119,10 @@ const scanFolders = (fs: FileSystem, searchPaths: readonly string[]) =>
     return folders;
   });
 
-const manifestName = (fs: FileSystem, path: string) =>
+const hasManifestName = (fs: FileSystem, path: string, name: string) =>
   readJsonFile(fs, `${path}/soul.json`).pipe(
-    Effect.flatMap(S.decodeUnknownEffect(ManifestNameSchema)),
-    Effect.map(({ name }) => name),
-    Effect.option
+    Effect.flatMap(S.decodeUnknownEffect(S.Struct({ name: S.Literal(name) }))),
+    Effect.isSuccess
   );
 
 const readSoul = (fs: FileSystem, key: string, path: string, level: number) =>
@@ -142,11 +136,20 @@ const readSoul = (fs: FileSystem, key: string, path: string, level: number) =>
         manifest[field] = yield* readSoulFile(fs, path, file);
       });
 
+    const readNamed = (
+      field: keyof WritableSoulManifestProps,
+      minLevel: number,
+      namedFile: string | undefined
+    ) =>
+      level >= minLevel && hasText(namedFile)
+        ? readAndSet(field, namedFile)
+        : Effect.void;
+
     const readNamedOrStandard = (
       field: keyof WritableSoulManifestProps,
       minLevel: number,
       namedFile: string | undefined,
-      standardFile?: string
+      standardFile: string
     ) => {
       if (level < minLevel) {
         return Effect.void;
@@ -156,10 +159,6 @@ const readSoul = (fs: FileSystem, key: string, path: string, level: number) =>
         return readAndSet(field, namedFile);
       }
 
-      if (standardFile === undefined) {
-        return Effect.void;
-      }
-
       return readAndSet(field, standardFile).pipe(
         Effect.when(fs.exists(`${path}/${standardFile}`)),
         logAndLeaveOut
@@ -167,7 +166,7 @@ const readSoul = (fs: FileSystem, key: string, path: string, level: number) =>
     };
 
     const { files, examples } = manifest;
-    yield* readNamedOrStandard("soulContent", 2, files.soul);
+    yield* readNamed("soulContent", 2, files.soul);
     yield* readNamedOrStandard(
       "identityContent",
       2,
@@ -185,9 +184,9 @@ const readSoul = (fs: FileSystem, key: string, path: string, level: number) =>
       files.heartbeat,
       "HEARTBEAT.md"
     );
-    yield* readNamedOrStandard("userTemplateContent", 3, files.userTemplate);
-    yield* readNamedOrStandard("examplesGoodContent", 3, examples?.good);
-    yield* readNamedOrStandard("examplesBadContent", 3, examples?.bad);
+    yield* readNamed("userTemplateContent", 3, files.userTemplate);
+    yield* readNamed("examplesGoodContent", 3, examples?.good);
+    yield* readNamed("examplesBadContent", 3, examples?.bad);
 
     const soul: LoadedSoul = { key, path, manifest };
 
@@ -286,9 +285,7 @@ export class SoulSpecLoader extends Context.Service<SoulSpecLoader>()(
           }
 
           for (const [key, path] of folders) {
-            const found = Option.contains(yield* manifestName(fs, path), name);
-
-            if (found) {
+            if (yield* hasManifestName(fs, path, name)) {
               return yield* readSoul(fs, key, path, level);
             }
           }

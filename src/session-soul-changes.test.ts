@@ -107,6 +107,28 @@ describe("a changed soul", () => {
     await expect(session.prompt()).resolves.toStrictEqual({ head: "a" });
   });
 
+  it("is taken back by /soul --clear while OMP has its message in the queue", async () => {
+    const { session } = await startWithA();
+    await session.activate("b");
+
+    await expect(session.queueingTurn()).resolves.toBe("soul b");
+
+    await session.deactivate();
+
+    await expect(session.prompt()).resolves.toStrictEqual({
+      head: "a",
+      message: "no soul",
+    });
+  });
+
+  it("is no soul after the running tool when the user clears it", async () => {
+    const { session } = await startWithA();
+    await session.deactivate();
+
+    await expect(session.toolTurn()).resolves.toBe("no soul");
+    await expect(session.toolTurn()).resolves.toBeUndefined();
+  });
+
   it("waits for the next prompt when the run is over", async () => {
     const { session } = await startWithA();
     await session.activate("b");
@@ -225,6 +247,32 @@ describe("a changed soul", () => {
     }
   );
 
+  it("does not count an entry of another type as its message", async () => {
+    const { session } = await startWithA();
+    session.branch.add({ type: "custom", customType: "soulspec" });
+
+    await expect(session.prompt()).resolves.toStrictEqual({ head: "a" });
+  });
+
+  it.each([{}, { details: { soul: "b" } }])(
+    "is cleared in a session without a soul after an old message with $details",
+    async ({ details }) => {
+      stubFolders(souls);
+      const session = new TestSession();
+      session.branch.addMessage({
+        customType: "soulspec",
+        content: "",
+        display: false,
+        details,
+      });
+
+      await expect(session.prompt()).resolves.toStrictEqual({
+        message: "no soul",
+      });
+      await expect(session.prompt()).resolves.toStrictEqual({});
+    }
+  );
+
   it("is sent again when OMP has cut a part of its message", async () => {
     const { session } = await startWithA();
     await session.activate("b");
@@ -292,6 +340,31 @@ describe("a compaction after the soul has changed", () => {
     await expect(session.failedTurn()).resolves.toBeUndefined();
     await expect(session.compact()).resolves.toBe("soul b");
     await expect(session.toolTurn()).resolves.toBeUndefined();
+  });
+
+  it("sends it again after a turn that changed nothing and a new prompt", async () => {
+    const { session } = await startWithMessage();
+
+    await expect(session.toolTurn()).resolves.toBeUndefined();
+    await expect(session.prompt()).resolves.toStrictEqual({ head: "a" });
+
+    await expect(session.compact()).resolves.toBe("soul b");
+  });
+
+  it("sends nothing before the first prompt of a resumed session", async () => {
+    const { session } = await startWithMessage();
+    session.resume();
+    await session.setHeartbeatMode("lite");
+
+    await expect(session.compact()).resolves.toBeUndefined();
+  });
+
+  it("sends nothing during a run without a soul", async () => {
+    stubFolders(souls);
+    const session = new TestSession();
+    await session.prompt();
+
+    await expect(session.compact()).resolves.toBeUndefined();
   });
 
   it("does not send it while it still goes with the prompt", async () => {

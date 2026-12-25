@@ -223,6 +223,23 @@ describe("the saved soul", () => {
     expect(load).toHaveBeenCalledOnce();
   });
 
+  it("shows that its file cannot be read when the JSON is broken", async () => {
+    stubFolders({ ...souls, [ACTIVE_SOUL]: "{ not json" });
+
+    await expect(new TestSession().prompt()).rejects.toHaveProperty(
+      "message",
+      "Failed to load active soul"
+    );
+  });
+
+  it("gets no heartbeat mode when there is none", async () => {
+    stubFolders(souls);
+
+    await expect(new TestSession().setHeartbeatMode(1)).rejects.toThrow(
+      "Failed to update heartbeat mode"
+    );
+  });
+
   it("needs no file after the first prompt", async () => {
     const { at, session } = await startWithA(1);
 

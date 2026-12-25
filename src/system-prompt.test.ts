@@ -6,7 +6,7 @@ import { inOrder } from "./in-order.test-utils";
 import { SoulSpecLoader } from "./loader";
 import { buildSystemPrompt } from "./system-prompt";
 
-const promptOf = async (
+const manifestOf = async (
   level: number,
   manifest: Readonly<Record<string, Schema.Json>>,
   texts: Record<string, string> = {}
@@ -30,8 +30,11 @@ const promptOf = async (
     SoulSpecLoader.use((loader) => loader.load("pilot", level))
   );
 
-  return buildSystemPrompt(soul.manifest, level);
+  return soul.manifest;
 };
+
+const promptOf = async (...soul: Parameters<typeof manifestOf>) =>
+  buildSystemPrompt(await manifestOf(...soul), soul[0]);
 
 const LAWS: Schema.Json = [
   {
@@ -182,6 +185,23 @@ Ship: {{name}}
     await expect(promptOf(3, emptyGood, examples)).resolves.toBe(
       "\n\n── Personality\n\nSteer.\n\n── Good Outputs\n\n\n\n── Outputs to Avoid\n\nFine."
     );
+  });
+});
+
+describe("a prompt at a lower level than the manifest", () => {
+  it("leaves out the texts of the higher levels", async () => {
+    const manifest = await manifestOf(
+      3,
+      { displayName: "Pilot", examples: { good: "good.md" } },
+      {
+        "AGENTS.md": "Call the tug.",
+        "STYLE.md": "Brief.",
+        "good.md": "Hold.",
+      }
+    );
+
+    expect(buildSystemPrompt(manifest, 1)).toBe("# Pilot\n");
+    expect(buildSystemPrompt(manifest, 2)).toBe("\n\n── Personality\n\nSteer.");
   });
 });
 
