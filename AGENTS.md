@@ -66,7 +66,7 @@ bun run test                                      # all tests
 bun run test src/events.test.ts                   # one file
 bun run test --exclude test/host.test.ts          # without the real OMP sessions, which take the most time
 bun run test --coverage                           # all tests with coverage, about half a minute
-vp run test.mutation                              # mutation tests of all files, six to seven minutes
+vp run test.mutation                              # mutation tests of all files, six to eight minutes
 vp run test.mutation --mutate src/loader.ts       # mutation tests of one file
 omp --no-extensions --extension .pi/extensions/soul.ts   # OMP with this checkout and no installed plugin
 ```
