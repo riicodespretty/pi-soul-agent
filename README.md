@@ -45,10 +45,12 @@ Older versions behave differently, so read the README of the tag that you instal
 
 ### Turn off or remove
 
+The first command turns the plugin off, the second turns it on again, and the third removes it:
+
 ```bash
-omp plugin disable pi-soul-agent     # turns the plugin off
-omp plugin enable pi-soul-agent      # turns it on again
-omp plugin uninstall pi-soul-agent   # removes it
+omp plugin disable pi-soul-agent
+omp plugin enable pi-soul-agent
+omp plugin uninstall pi-soul-agent
 ```
 
 ### Load this plugin first
@@ -297,12 +299,14 @@ You need [Vite+](https://viteplus.dev) (`vp`) and [Bun](https://bun.sh).
 git clone https://github.com/riicodespretty/pi-soul-agent
 cd pi-soul-agent
 vp install
-vp check             # format, lint and types
-bunx tsc --noEmit    # types, checked by TypeScript itself
-bun run test         # all tests, some of them in real OMP sessions
+vp check
+bunx tsc --noEmit
+bun run test
 ```
 
-Use `bun run test` and not `bun test`. The second one starts Bun's own test runner, and it cannot run these tests.
+- `vp check` checks the format, the lint rules and the types.
+- `bunx tsc --noEmit` checks the types with TypeScript itself.
+- `bun run test` runs all tests, some of them in real OMP sessions. Do not use `bun test`. It starts Bun's own test runner, and that one cannot run these tests.
 
 OMP does not load the `.pi/extensions` folder of a project by itself. To try your checkout, name the file:
 
