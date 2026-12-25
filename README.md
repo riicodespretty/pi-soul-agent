@@ -305,11 +305,17 @@ vp install
 vp check
 bunx tsc --noEmit
 bun run test
+bun run test --coverage
+vp run test.mutation
 ```
 
 - `vp check` checks the format, the lint rules and the types.
 - `bunx tsc --noEmit` checks the types with TypeScript itself.
 - `bun run test` runs all tests, some of them in real OMP sessions. Do not use `bun test`. It starts Bun's own test runner, and that one cannot run these tests.
+- `bun run test --coverage` runs the same tests, and fails when they do not reach all of the code.
+- `vp run test.mutation` makes small changes to the code, and fails when the tests do not notice one of them. It takes six to seven minutes.
+
+CI runs all of these checks on each pull request.
 
 OMP does not load the `.pi/extensions` folder of a project by itself. To try your checkout, name the file:
 

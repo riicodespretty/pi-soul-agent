@@ -26,6 +26,16 @@ The first soul with a key wins, so the order of the names matters. File systems 
 
 A read of a pipe can wait forever, so two tests check that the loader does not read one. Node.js cannot make a pipe, and `mkfifo` is a separate process. `preparePipe` starts it in `beforeAll`, so that its start does not count toward the time limit of a test. The test then only moves the pipe into place.
 
+## Stryker runs the tests in processes
+
+`stryker.config.json` sets the Vitest pool to `forks`. `stubFolders` calls `process.chdir`, because the loader searches in the working folder. Node.js refuses that call in a worker thread, so the tests fail in the pool `threads`. In the pool `forks`, each worker is a process with its own working folder.
+
+## Four mutants end in a runtime error
+
+A static mutant is in code that runs while a module loads. Four functions in `src/types.ts` build schemas at that time: `lenient`, `lenientList`, `nonEmptyText` and `deviceMap`. For each of them, one mutant returns nothing in place of the schema. The module then does not load, and no test can start.
+
+Stryker calls this a runtime error and leaves it out of the score. A test cannot change that. The mutant does not go unseen, because the plugin would not start with such a change. So `ci` allows a runtime error of a static mutant, and fails on every other one.
+
 ## The test session keeps the system prompt
 
 OMP keeps the system prompt when a run ends. `TestSession` does the same, and `loseHead` stands for the moments when OMP builds its own blocks again. `prompt` leaves out a head or a message that is not there, so that a test sees the difference between no message and an unexpected one.
