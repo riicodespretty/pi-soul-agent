@@ -113,7 +113,7 @@ Each handler asks the session state or a service for an Effect, maps the result 
 - A session and its subagents share one process. Put session state into `src/session-soul.ts`, never at module level.
 - **The `turn_end` handler must not pause.** OMP does not wait for it, so a file read there makes every message late. See `docs/code-rationale/code-rationale-events.md`.
 - **No handler for `tool_call`, `tool_result` or the tool approvals.** One such handler turns off OMP's early start of subagents for every user. A host scenario checks it.
-- Souls load from eight ordered folders, **first match wins**: `SOUL_SEARCH_PATHS` in `src/loader.ts`. The key of a soul is its folder name, and the name in its manifest can differ.
+- Souls load from eight ordered folders, **first match wins**: `SOUL_SEARCH_PATHS` in `src/loader.ts`. The key of a soul is its folder name, and the name in its manifest can differ. The saved default soul is an exception: `loadSaved` reads it only from its `origin`, or only from the five home folders when the file has no `origin`.
 - `/soul-list` leaves out a broken soul and logs it to `~/.omp/logs/`. `/soul <name>` shows the reason.
 - `/soul <name>` loads level 2 when no level is given, and heartbeats need level 3.
 - `vitest` in `package.json` must stay at the version that `vite-plus` uses. `@vitest/coverage-v8` must have the same version as `vitest`.

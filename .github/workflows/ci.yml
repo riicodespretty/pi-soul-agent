@@ -52,7 +52,7 @@ jobs:
         run: vp run test.mutation --mutate "$MUTATE"
       - name: Fail on a mutant that no test decided
         run: |
-          jq -e '[.files | to_entries[] | .key as $file | .value.mutants[] | select(.status == "Timeout" or (.status == "RuntimeError" and (.static | not))) | "\($file):\(.location.start.line)"] | if . == [] then true else error("Not decided by a test: " + join(", ")) end' reports/mutation/mutation.json
+          jq -e 'if .files == {} then error("No file was mutated") end | [.files | to_entries[] | .key as $file | .value.mutants[] | select(.status == "Timeout" or (.status == "RuntimeError" and (.static | not))) | "\($file):\(.location.start.line)"] | if . == [] then true else error("Not decided by a test: " + join(", ")) end' reports/mutation/mutation.json
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:

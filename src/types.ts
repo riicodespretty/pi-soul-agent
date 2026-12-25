@@ -319,7 +319,10 @@ const deviceMap = (field: string) => {
   ).pipe(S.withDecodingDefaultType(Effect.succeed({})));
 };
 
-/** The content of `soul.json`, with a default for each field that the plugin needs. */
+/**
+ * The content of `soul.json`, with a default for each field that the plugin needs.
+ * Only `recommendedSkills` has none, because `parseManifest` always sets it.
+ */
 export const SoulManifestDataSchema = S.Struct({
   specVersion: S.String.pipe(S.withDecodingDefaultType(Effect.succeed("0.5"))),
   type: lenient("type", S.Literals(["persona", "pack"])).pipe(
