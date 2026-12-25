@@ -1,8 +1,8 @@
 # Type-cast policy
 
-A cast such as `value as Soul` tells TypeScript what a value is, and nothing checks it. When the value is something else, the error shows up later and in another place. So `src/` and `.pi/` have no casts except `as const`, and new code should not add any.
+A cast such as `value as Soul` tells TypeScript what a value is, and nothing checks it. When the value is something else, the error shows up later and in another place. So the production files in `src/` and `.pi/` have no casts except `as const`, and new code should not add any.
 
-`vp check` reports a cast without a `// SAFETY:` comment that says why it is right. In `src/` and `.pi/`, such a comment is no excuse. No tool checks that, so reviewers do.
+`vp check` reports a cast without a `// SAFETY:` comment that says why it is right. In a production file, such a comment is no excuse. No tool checks that, so reviewers do.
 
 ## What to use instead of a cast
 
